@@ -1,6 +1,6 @@
 ---
 title: "Kotlin 製 Android ターミナルアプリとセッションを維持し続ける Rust 製サーバの開発"
-description: "Rust のサーバ側エージェントと Kotlin の Android アプリからなるリモートターミナル comlink を作りました。シェルを SSH 接続から切り離してデーモンに持たせ、回線が切れても、デーモンやサーバが再起動しても、セッションを元に戻せるようにした設計を紹介します"
+description: "Rust のサーバ側エージェントと Kotlin の Android アプリからなるリモートターミナル comlink を作りました。シェルを SSH 接続から切り離して daemon に持たせ、回線が切れても、daemon やサーバが再起動しても、セッションを元に戻せるようにした設計を紹介します"
 date: 2026-12-05T12:00:00+09:00
 tags: ["Rust", "Android", "Kotlin", "SSH", "Terminal"]
 categories: ["Rust", "Android", "Tools"]
@@ -9,9 +9,9 @@ draft: false
 
 こんにちは。[ジェダイパンくず🍞](https://x.com/jedipunkz) です。
 
-最近サブスマホとして Galaxy Fold8 を購入しました。ポケットに入れて出かけ出先で広い画面が扱えるのでこれができたら Android 用のターミナルアプリを開発しようと思っていました。
+最近サブスマホとして Galaxy Fold 8 を購入しました。ポケットに入れて持ち歩けて出先でも広い画面を使えます。そこで Android 用のターミナルアプリを開発することにしました。
 
-開発したのは comlink というソフトウェアです。フロントエンドは Kotlin 製の Android App でバックエンドが Rust 製の PTY 管理するサーバーです。アプリを落としても通信が途絶えても開き直せばサーバーがセッション管理をしているのでどこから接続し直しても元から起動していた Claude Code などの作業を継続できます。
+開発したのは comlink というソフトウェアです。フロントエンドは Kotlin 製の Android アプリで、バックエンドは PTY を管理する Rust 製のサーバです。セッションはサーバが管理しています。アプリを落としても、通信が途絶えても、開き直せば起動していた Claude Code などの作業をそのまま続けられます。別の端末から接続し直しても同じです。
 
 https://github.com/jedipunkz/comlink
 
@@ -68,22 +68,22 @@ flowchart LR
 | サブコマンド | 寿命 | 役割 |
 |---|---|---|
 | `comlink-agent daemon` | 常駐。ユーザーごとに 1 つ | PTY とセッションを持つ。状態を保存し、次の起動で戻す |
-| `comlink-agent bridge` | クライアントの接続ごとに 1 つ | sshd が exec channel で起動する。標準入出力をデーモンの Unix ソケットにつなぐ。デーモンがいなければ起動する |
+| `comlink-agent bridge` | クライアントの接続ごとに 1 つ | sshd が exec channel で起動する。標準入出力を daemon の Unix ソケットにつなぐ。daemon がいなければ起動する |
 | `comlink-agent resume-exec` | 起動したプログラムに置き換わる | 再起動後の起動コマンドを登録してから、プログラムを exec する |
 
 シェルを持っているのは daemon です。SSH 接続が切れて終わるのは bridge だけなので、シェルは残ります。
 
-daemon はネットワークのポートを開けません。Unix ソケットは mode 0700 のディレクトリに置き、接続を受けるたびに `SO_PEERCRED` で相手の UID が自分と同じかを確かめます。サーバに必要なのは sshd と `comlink-agent` のバイナリだけです。つまり、Android App 側で SSH ログインする際に `comlink-agent bridge` コマンドを実行するだけでセッションを管理・維持することができます。
+daemon はネットワークのポートを開けません。Unix ソケットは mode 0700 のディレクトリに置き、接続を受けるたびに `SO_PEERCRED` で相手の UID が自分と同じかを確かめます。サーバに必要なのは sshd と `comlink-agent` のバイナリだけです。Android アプリは SSH でログインして `comlink-agent bridge` を実行し、それだけで daemon のセッションにつながります。
 
 ### トランスポートに SSH を選んだ理由
 
 設計の途中までは、TLS + WebSocket で独自のペアリングをする案でした。最終的に SSH に変えています。理由は次の 3 つです。
 
-- 認証、暗号化、ホストの検証を SSH に任せられる。comlink で TLS、証明書のピン留め、ペアリングのプロトコルを持たなくてよい。セキュリティのケアも ssh に任せられます。
-- 新たなポートで待ち受け無くて良い。
-- exec channel で bridge を起動する方式なら、sshd が `AllowStreamLocalForwarding no` でソケット転送を禁じていても動く。クライアントがソケットのパスを知る必要もなく、デーモンの起動もついでにできる
+- 認証、暗号化、ホストの検証を SSH に任せられる。comlink で TLS、証明書のピン留め、ペアリングのプロトコルを持たなくてよい
+- 新しいポートで待ち受けなくてよい
+- exec channel で bridge を起動する方式なら、sshd が `AllowStreamLocalForwarding no` でソケット転送を禁じていても動く。クライアントがソケットのパスを知る必要もなく、daemon の起動もついでにできる
 
-代わりに、つなぎ直すたびに SSH のハンドシェイク (TCP、鍵交換、認証で 3 から 4 往復) がかかります。後で書くように、つなぎ直した後の画面の復元は軽いので、許容できると判断しました。
+代わりに、つなぎ直すたびに SSH のハンドシェイクがかかります。TCP の接続、鍵交換、認証で 3 から 4 往復です。後で書くように、つなぎ直した後の画面の復元は軽いので、許容できると判断しました。
 
 ### Android アプリは Kotlin、ロジックは Rust
 
@@ -97,7 +97,7 @@ Android の UI まで Rust で書く案も考えましたが、やめました�
 
 接続が切れてもシェルは daemon の中で動き続けています。つなぎ直したときに、切れている間の出力をどう渡すかが問題になります。
 
-daemon はペインごとに、PTY の出力の 1 バイトごとに単調増加する 64 bit の offset を振っています。直近の出力は ring buffer (既定で 4 MiB) に offset 付きで持っています。さらにサーバ側にも端末のモデル (`vt100` crate) を持っていて、今の画面の状態を常に再現できます。
+daemon はペインごとに、PTY の出力の 1 バイトごとに単調増加する 64 bit の offset を振っています。直近の出力は offset 付きで ring buffer に持っています。ring buffer の大きさは既定で 4 MiB です。さらにサーバ側にも `vt100` crate で端末のモデルを持っていて、今の画面の状態を再現できます。
 
 クライアントは最後に受け取った offset を付けて `Attach` を送ります。daemon は offset が ring buffer に残っているかで、返し方を変えます。
 
@@ -120,6 +120,7 @@ sequenceDiagram
 - スナップショット: サーバ側の端末モデルから、画面、カーソル、入力モード、最大 2,000 行のスクロールバックを組み立てて送る
 
 サーバ側に端末のモデルがあるので、何日つながっていなくても、スナップショットは必ず作れます。
+
 切れている間に打ったキー入力は、クライアント側で 4 KiB まで溜めておき、`Attach` の確認後に送ります。
 
 ## daemon やサーバが再起動したときの復元
@@ -166,7 +167,7 @@ flowchart TD
 
 ## セキュリティ面で決めたこと
 
-SSH を使うことでサービスを外部に公開せずに済ませる事以外に次のことを決めました。
+SSH を使ってサービスを外部に公開しないこと以外に、次のことを決めました。
 
 - ホスト鍵は初回接続時に fingerprint を見せて確認する (TOFU)。鍵が変わったホストには接続せず、「それでも続ける」ボタンも置かない。鍵の種類を変えて初回接続のように見せる中間者攻撃を防ぐため、登録済みの鍵と違えば種類に関係なく拒否する
 - Android アプリは端末ごとに Ed25519 の鍵ペアを生成する。秘密鍵とパスワードは Android Keystore に置いた AES 鍵で暗号化して保存する
@@ -181,10 +182,10 @@ Rust でビルドし、パスが通った箇所にバイナリを配置します
 
 ```sh
 git clone https://github.com/jedipunkz/comlink && cd comlink
-make install # Makefile では ~/.bin/ 配下においていますが他のパスでも構いません
+make install # ~/.bin に置く。別の場所なら make install PREFIX=$HOME/.local/bin
 ```
 
-非対話の SSH セッションの `PATH` に `comlink-agent` が入っていれば準備は終わりです。daemon は最初の接続で bridge が起動します。systemd で `KillUserProcesses=yes` のホストでは、ログアウトでプロセスが殺されるので `loginctl enable-linger` を実行しておきます。
+非対話の SSH セッションの `PATH` に `comlink-agent` が入っていれば準備は終わりです。daemon は、最初の接続で bridge が起動します。systemd で `KillUserProcesses=yes` のホストでは、ログアウトでプロセスが殺されるので `loginctl enable-linger` を実行しておきます。
 
 ### Android アプリ
 
@@ -192,14 +193,14 @@ Android 8.0 以降で動きます。GitHub Releases の APK を直接インス�
 
 https://github.com/jedipunkz/comlink/releases/download/android-latest/comlink.apk
 
-1. 鍵の画面で秘密鍵を管理することが可能。パスワード認証にも対応
+1. 鍵の画面で鍵を用意する。端末で生成した鍵の公開鍵をサーバの `~/.ssh/authorized_keys` に追加するか、手持ちの秘密鍵を貼り付ける。パスワード認証も使える
 2. ホスト名、ポート、ユーザーを入れてホストを追加する
-3. セッションを開き新たなセッションを作成。複数のセッションを作成可能
-4. セッションに入るとタブで複数の端末を開くことが可能。
+3. ホストを開き、セッションを作成する。1 つのホストに複数のセッションを作れる
+4. セッションの中では、`⋮` メニューでウィンドウの追加とペインの分割ができる。ホスト名の横のタブでペインを切り替える
 
 ### CLI
 
-Android アプリ以外に通常の PC でもアプリのセッションを開けるよう CLI も用意しています。
+PC から同じセッションを開くための CLI も用意しています。
 
 ```sh
 comlink-cli --ssh me@server new --name work     # 作成して attach (detach: Ctrl-])
@@ -211,4 +212,6 @@ comlink-cli --ssh me@server split 1 --down      # 分割して新しいペイン
 
 ## まとめ
 
-Fold8 を購入したので Claude 公式アプリではなくターミナルを開きたいと思って開発しました。すでにこの comlink 自体の開発を comlink を使って開発し始めています。サーバー側にセッションが維持され続けるので通常のターミナルアプリを開いて Claude Code を開くような手間が一切無く、且つターミナルアプリとしても利用出来て個人的には作った価値があったなとおもっています。
+既に comlink 自体の開発も、comlink の上で進めています。サーバ側にセッションが残り続けるので、ターミナルアプリで SSH ログインして Claude Code を起動し直す手間がありません。普通のターミナルアプリとしても使えるので、個人的には作った価値があったと思っています。
+
+また今後 iOS, iPadOS アプリにも対応するのかを考えているところです。
