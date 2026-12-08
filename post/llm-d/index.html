@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="ja" dir="auto">
+
+<head><meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+<meta name="robots" content="index, follow">
+<title>llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する | jedipunkz 🚀 のブログ</title>
+<meta name="keywords" content="llm-d, vLLM, Envoy, agentgateway, Docker">
+<meta name="description" content="分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました">
+<meta name="author" content="jedipunkz">
+<link rel="canonical" href="https://jedipunkz.rocks/post/llm-d/">
+<link crossorigin="anonymous" href="/assets/css/stylesheet.3b8db89cf9fe37b8cc9e50480172904ab500a0744bbd50c24951e74f41bad15a.css" integrity="sha256-O424nPn&#43;N7jMnlBIAXKQSrUAoHRLvVDCSVHnT0G60Vo=" rel="preload stylesheet" as="style">
+<link rel="icon" href="https://jedipunkz.rocks/favicon.ico">
+<link rel="icon" type="image/png" sizes="16x16" href="https://jedipunkz.rocks/favicon-16x16.png">
+<link rel="icon" type="image/png" sizes="32x32" href="https://jedipunkz.rocks/favicon-32x32.png">
+<link rel="apple-touch-icon" href="https://jedipunkz.rocks/apple-touch-icon.png">
+<link rel="mask-icon" href="https://jedipunkz.rocks/safari-pinned-tab.svg">
+<meta name="theme-color" content="#2e2e33">
+<meta name="msapplication-TileColor" content="#2e2e33">
+<link rel="alternate" hreflang="ja" href="https://jedipunkz.rocks/post/llm-d/">
+<noscript>
+    <style>
+        #theme-toggle,
+        .top-link {
+            display: none;
+        }
+
+    </style>
+    <style>
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --theme: rgb(29, 30, 32);
+                --entry: rgb(46, 46, 51);
+                --primary: rgb(218, 218, 219);
+                --secondary: rgb(155, 156, 157);
+                --tertiary: rgb(65, 66, 68);
+                --content: rgb(196, 196, 197);
+                --code-block-bg: rgb(46, 46, 51);
+                --code-bg: rgb(55, 56, 62);
+                --border: rgb(51, 51, 51);
+            }
+
+            .list {
+                background: var(--theme);
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-track {
+                background: 0 0;
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-thumb {
+                border-color: var(--theme);
+            }
+        }
+
+    </style>
+</noscript>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-2H91XCYVZ8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-2H91XCYVZ8');
+        }
+      </script><meta property="og:url" content="https://jedipunkz.rocks/post/llm-d/">
+  <meta property="og:site_name" content="jedipunkz 🚀 のブログ">
+  <meta property="og:title" content="llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する">
+  <meta property="og:description" content="分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました">
+  <meta property="og:locale" content="ja">
+  <meta property="og:type" content="article">
+    <meta property="article:section" content="post">
+    <meta property="article:published_time" content="2026-12-08T12:00:00+09:00">
+    <meta property="article:modified_time" content="2026-12-08T12:00:00+09:00">
+    <meta property="article:tag" content="Llm-D">
+    <meta property="article:tag" content="VLLM">
+    <meta property="article:tag" content="Envoy">
+    <meta property="article:tag" content="Agentgateway">
+    <meta property="article:tag" content="Docker">
+  <meta property="og:image" content="https://jedipunkz.rocks/images/social-card-base_hu_2aff9bcaa297b431.jpg">
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://jedipunkz.rocks/images/social-card-base_hu_2aff9bcaa297b431.jpg">
+<meta name="twitter:image:alt" content="llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する">
+<meta name="twitter:title" content="llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する">
+<meta name="twitter:description" content="分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました">
+  <meta name="twitter:site" content="@jedipunkz">
+  <meta name="twitter:creator" content="@jedipunkz">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する",
+  "name": "llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する",
+  "description": "分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました",
+  "keywords": [
+    "llm-d", "vLLM", "Envoy", "agentgateway", "Docker"
+  ],
+  "articleBody": "こんにちは。ジェダイパンくず🍞 です。\n以前の記事 agentgateway では、エージェントから LLM への通信を gateway に通しました。LLM を自前の推論サーバを複数台並べて提供する場合は、gateway の先に、リクエストごとに送り先の推論サーバへリクエストを 振り分けるレイヤが必要です。このレイヤを担う OSS が llm-d です。llm-d は 2026 年 10 月に 1.0 が、12 月 7 日に v1.1.0 がリリースされました。\nllm-d は Kubernetes 上で動かす前提のプロジェクトに見えます。しかし 2026 年 5 月の公式ブログ No Kubernetes? No Problem: llm-d Now Runs Anywhere で、Kubernetes なしで動かす方法が紹介されました。このブログは、推論サーバの一覧をファイルから読む file-discovery plugin の設計と、Slurm や Ray の環境で使う動機を説明しています。\nこの記事では、ブログに加えて次のことを行いました。\nllm-d の router を docker compose で動かし、推論サーバには GPU 不要の simulator を使った prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減を、振り分け先と latency の数値で確かめた --objectives-file を使い、Kubernetes の外でも tenant ごとの priority 制御が効くことを確かめた agentgateway を手前に置き、API key から tenant と priority を決めるようにした これらを行い llm-d の基本的な動作を理解するのが目的です。\nコードは下記の検証リポジトリの llm-d/ ディレクトリに置いてあります。\nhttps://github.com/jedipunkz/agent-gateway-playground/tree/main/llm-d\n検証したバージョンは llm-d-router v1.1.0、llm-d-inference-sim v1.1.0、Envoy v1.33.2、agentgateway v1.7.0 です。環境は WSL2 上の Linux で、Docker 29.1.3 と Docker Compose 2.40.3 を使いました。\nllm-d の仕組み llm-d の router の構成は次の図のとおりです。\nflowchart LR K[(\"InferencePool\nKubernetes\")] -.-\u003e|\"(1)\"| EPP F[(\"endpoints.yaml\nfile-discovery\")] -.-\u003e|\"(1)\"| EPP subgraph EPP[\"EPP\"] direction TB FL[filter] --\u003e SC[scorer] --\u003e PK[picker] end EPP -.-\u003e|\"(2) /metrics\"| M1 C[client] --\u003e|\"(3)\"| PX[\"proxy\nEnvoy\"] PX --\u003e|\"(4) ext_proc\"| EPP EPP --\u003e|\"(5) 送り先\"| PX PX --\u003e|\"(6)\"| M1[\"推論サーバ\nvLLM など\"] PX --\u003e M2[\"推論サーバ\"] PX --\u003e M3[\"推論サーバ\"] llm-d の router は、Kubernetes の Gateway API Inference Extension の仕組みの上に作られています。router は次の 2 つのプロセスで構成されます。\nproxy: client からリクエストを受け、推論サーバに転送する。今回は Envoy を使う EPP (Endpoint Picker): リクエストの中身と各推論サーバの状態を見て、送り先を 1 台選ぶ 図の番号ごとの処理は次のとおりです。\nEPP が推論サーバの一覧を得ます。Kubernetes 上では InferencePool という custom resource と Pod の情報から得ます。file-discovery plugin を使うと、YAML ファイルから読みます。Kubernetes なしで動かすときに変わるのはこの部分だけで、2 以降は Kubernetes 上と同じです。 EPP が各推論サーバの /metrics を定期的に取得し、待ち行列の長さや KV cache の使用率を把握します。 client が proxy にリクエストを送ります。 proxy がリクエストを EPP に渡します。proxy と EPP は、Envoy の External Processing (ext_proc) という gRPC の仕組みでつながります。 EPP が plugin を filter、scorer、picker の順に実行して送り先を 1 台選びます。filter は候補の推論サーバを絞り、scorer は残った候補に点数を付け、picker は点数を見て 1 台選びます。EPP は選んだ推論サーバのアドレスを x-gateway-destination-endpoint header に入れて proxy に返します。 proxy の ORIGINAL_DST cluster が、header のアドレスへリクエストを転送します。proxy の設定には推論サーバの一覧を書きません。 公式リポジトリには Kubernetes なしで動かす手順 guides/no-kubernetes-deployment があります。この手順は docker run のコマンドを順に実行する形で、推論サーバには GPU 上の vLLM を使っています。今回はこの手順の設定ファイルを元に、docker compose の構成を作りました。\n構成図 下記が今回検証のために作った構成です。\nflowchart LR C[client] --\u003e|:8081| E[Envoy] A[agentgateway\nシナリオ 07] --\u003e|:8081| E E \u003c--\u003e|ext_proc gRPC :9002| P[EPP\nfile-discovery] P -.-\u003e|\"endpoints.yaml\"| F[(\"epp/\")] P -.-\u003e|\"/metrics\"| S0 E --\u003e|x-gateway-destination-endpoint| S0[sim-0] E --\u003e S1[sim-1] E --\u003e S2[sim-2] 推論サーバには llm-d-inference-sim を 3 台並べました。llm-d-inference-sim は vLLM と同じ形式の API と Prometheus metrics を返す simulator で、GPU なしで動きます。\n各シナリオは前述した検証用レポジトリ内の run.sh で実行します。\ncd llm-d ./scenarios/01-basic/run.sh compose の構成 file-discovery plugin の endpoint 一覧には、IPv4 アドレスしか書けません。ホスト名は名前解決されません。そこで compose の network の subnet を固定し、各 container に IP アドレスを割り当てました。\nservices: sim-0: image: ghcr.io/llm-d/llm-d-inference-sim:v1.1.0 command: - --model=${MODEL:-Qwen/Qwen3-0.6B} - --max-num-seqs=${SIM_MAX_NUM_SEQS:-5} - --time-to-first-token=${SIM0_TTFT:-${SIM_TTFT:-200ms}} - --inter-token-latency=${SIM_ITL:-20ms} # ... networks: llmd: ipv4_address: 172.30.89.10 # sim-1 は 172.30.89.11、sim-2 は 172.30.89.12 networks: llmd: ipam: config: - subnet: 172.30.89.0/24 EPP が読む endpoints.yaml には、この IP アドレスを書きます。\nendpoints: - name: sim-0 address: 172.30.89.10 port: \"8000\" - name: sim-1 address: 172.30.89.11 port: \"8000\" - name: sim-2 address: 172.30.89.12 port: \"8000\" EPP の起動引数です。--pool-name と --pool-namespace は本来 InferencePool を指定する引数で、file-discovery ではラベルとしてだけ使われます。\nepp: image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0 command: - --config-file=/etc/epp/${EPP_CONFIG:-config.yaml} - --pool-name=file-discovery - --pool-namespace=default - --objectives-file=/etc/epp/objectives.yaml - --grpc-port=9002 - --metrics-port=9090 - --secure-serving=false - --metrics-endpoint-auth=false - --health-checking=true - --allow-experimental-plugins=${EPP_ALLOW_EXPERIMENTAL:-false} volumes: - ${EPP_DIR:-./epp}:/etc/epp:ro ports: - 127.0.0.1:9090:9090 公式の手順から変えたのは --metrics-endpoint-auth=false です。EPP の metrics endpoint は既定で認証が有効で、認証には Kubernetes の TokenReview API を使います。Kubernetes の外では TokenReview API が無いので認証を無効にし、host 側へは 127.0.0.1 にだけ公開しました。\nEPP の設定ファイルは公式の手順と同じです。以降、この設定をこの記事では「公式の設定」と呼びます。\napiVersion: llm-d.ai/v1 kind: EndpointPickerConfig plugins: - name: file-discovery type: file-discovery parameters: path: /etc/epp/endpoints.yaml watchFile: true - type: approx-prefix-cache-producer - type: inflight-load-producer - type: prefix-cache-affinity-filter - type: token-load-scorer - name: metrics-source type: metrics-data-source - name: metrics-extractor type: core-metrics-extractor schedulingProfiles: - name: default plugins: - pluginRef: prefix-cache-affinity-filter - pluginRef: token-load-scorer dataLayer: injectDefaults: false discovery: endpoints: pluginRef: file-discovery sources: - pluginRef: metrics-source extractors: - pluginRef: metrics-extractor Kubernetes 上の設定との違いは、dataLayer.discovery.endpoints.pluginRef に file-discovery を指定している部分だけです。metrics-source は各推論サーバの /metrics を定期的に取得し、待ち行列の長さや KV cache の使用率を EPP に渡します。\nEnvoy の設定も公式の手順を元にしました。転送先を確認するために、access log に %UPSTREAM_HOST% を出しています。Envoy の access log は既定で 10 秒ごとにしか書き出されないので、--file-flush-interval-msec 200 を付けて起動しました。\nclusters: - name: original_destination_cluster type: ORIGINAL_DST lb_policy: CLUSTER_PROVIDED original_dst_lb_config: use_http_header: true http_header_name: x-gateway-destination-endpoint シナリオ 01: EPP を通して推論サーバに届ける Envoy の :8081 に、OpenAI 互換の chat completion のリクエストを 6 件送りました。1 件の応答が返ってから次の 1 件を送ります。user のメッセージは question 1: 3f9a0c... のように、番号と 16 文字のランダムな 16 進数を並べた文字列です。EPP には、prompt の先頭が過去のリクエストと一致すると、そのリクエストを送ったのと同じ推論サーバに送る仕組みがあります。この仕組みはシナリオ 02 で確かめます。6 件の prompt で共通するのは先頭の question だけなので、このシナリオでは prompt の一致によって送り先が偏ることはありません。x-req-id header は、access log とリクエストを突き合わせるために付けた ID です。1 件目のリクエストは次の形で、16 進数の部分は実行のたびに変わります。\ncurl -s http://127.0.0.1:8081/v1/chat/completions \\ -H 'Content-Type: application/json' -H 'x-req-id: q1' \\ -d '{\"model\":\"Qwen/Qwen3-0.6B\",\"max_tokens\":20, \"messages\":[{\"role\":\"user\",\"content\":\"question 1: 3f9a0c1b7d2e4a68\"}]}' 転送先は Envoy の access log で確認しました。列は左から、リクエストの ID、HTTP status、転送先、処理時間の ms です。以降のシナリオも、特に書かない限りこれと同じ形のリクエストを Envoy に送ります。\n## EPP が endpoints.yaml から読んだ endpoint sim-0 sim-1 sim-2 ## Envoy の access log (id status upstream duration_ms)。upstream が EPP の選んだ宛先 q1 200 sim-0 226 q2 200 sim-1 244 q3 200 sim-2 305 q4 200 sim-0 387 q5 200 sim-1 263 q6 200 sim-2 223 EPP は endpoints.yaml から 3 台を読み込みました。Envoy は EPP が選んだ推論サーバに転送し、6 件は 3 台に順番に振り分けられました。\nシナリオ 02: prefix-cache-aware routing 推論サーバは、処理した prompt の計算結果を KV cache としてメモリに残します。次の prompt の先頭が前の prompt と同じなら、その部分を計算し直さずに済みます。KV cache は推論サーバごとに持つので、効くのは同じ推論サーバに送ったときだけです。\nEPP は、どの推論サーバにどの prompt を送ったかを覚えています。新しい prompt の先頭が、ある推論サーバに送った過去の prompt と 80% 以上一致すれば、EPP は送り先をその推論サーバに絞ります。公式の設定のうち、この処理に関わる部分は次のとおりです。\nplugins: - type: approx-prefix-cache-producer # 過去に送った prompt との一致率を推定する - type: prefix-cache-affinity-filter # 一致率 80% 以上の推論サーバに候補を絞る - type: token-load-scorer # 残った候補に、処理中の token が少ないほど高い点数を付ける schedulingProfiles: - name: default plugins: - pluginRef: prefix-cache-affinity-filter - pluginRef: token-load-scorer 比較に使う random-picker の設定は、prompt も負荷も見ずに送り先をランダムに選びます。次の部分以外は公式の設定と同じです。\nplugins: - type: random-picker schedulingProfiles: - name: default plugins: - pluginRef: random-picker 同じ system prompt や同じ資料を毎回付けて質問する使い方を想定し、先頭に約 3,400 文字の英文を置いた prompt を作りました。先頭の英文は 4 種類で、文書 A〜D と呼びます。文書 A のリクエストの user のメッセージは次の形です。最後の 16 進数は毎回ランダムに変えます。\nDocument A, section 01: the checkout service writes orders to the primary database. Document A, section 02: the checkout service writes orders to the primary database. ... (section 40 まで続く) Question 1 about document A: 8c2f0e1a9b3d 文書ごとに後ろの質問だけを変えた 4 件を、A の 4 件、B の 4 件、C の 4 件、D の 4 件の順に 1 件ずつ送りました。公式の設定と random-picker の設定で同じリクエストを送り、文書ごとに各推論サーバへ何件送られたかを数えました。\n## 公式の設定 文書 A: sim-0 に 4 件 文書 B: sim-1 に 4 件 文書 C: sim-2 に 4 件 文書 D: sim-0 に 4 件 ## random-picker 文書 A: sim-0 に 1 件、sim-1 に 2 件、sim-2 に 1 件 文書 B: sim-0 に 1 件、sim-1 に 1 件、sim-2 に 2 件 文書 C: sim-0 に 1 件、sim-1 に 2 件、sim-2 に 1 件 文書 D: sim-0 に 1 件、sim-2 に 3 件 公式の設定では、同じ文書の 4 件はすべて同じ推論サーバに送られました。2 件目以降は prompt の先頭が 1 件目と一致するので、EPP は 1 件目を処理した推論サーバに KV cache が残っていると判断し、同じ推論サーバに送りました。random-picker は prompt の一致を見ないので、同じ文書でも 2〜3 台にばらけました。\nシナリオ 03: 遅い推論サーバを避ける sim-0 だけ応答開始までの時間を 3 秒にし、sim-1 と sim-2 は 200ms のままにしました。\nservices: sim-0: command: - --time-to-first-token=${SIM0_TTFT:-${SIM_TTFT:-200ms}} # ... sim-1: command: - --time-to-first-token=${SIM_TTFT:-200ms} # ... # sim-2 は sim-1 と同じ compose.yaml では、sim-0 の --time-to-first-token だけを環境変数 SIM0_TTFT で変えられるようにしています。\nSIM0_TTFT=3s docker compose up -d EPP 側で負荷を見るのは、公式の設定の次の部分です。inflight-load-producer が、EPP が各推論サーバに送ってまだ応答が終わっていないリクエストと token を数えます。token-load-scorer は、その token が少ない推論サーバほど高い点数を付けます。\nplugins: - type: inflight-load-producer # 推論サーバごとに処理中のリクエストと token を数える - type: token-load-scorer # 処理中の token が少ないほど高い点数を付ける schedulingProfiles: - name: default plugins: - pluginRef: prefix-cache-affinity-filter - pluginRef: token-load-scorer リクエストはシナリオ 01 と同じ形で、内容は 1 件ずつ違います。5 つの送信処理を並列に動かし、それぞれが応答を待ってから次の 1 件を送る形で 6 件ずつ、合計 30 件を送りました。同時に処理中のリクエストは最大 5 件です。EPP の設定は、公式の設定とシナリオ 02 で示した random-picker の設定で比べました。\n## 公式の設定 sim-0 4 件 平均 3094 ms sim-1 13 件 平均 276 ms sim-2 13 件 平均 267 ms client から見た latency: 平均 0.65s ## random-picker sim-0 11 件 平均 3102 ms sim-1 9 件 平均 250 ms sim-2 10 件 平均 302 ms client から見た latency: 平均 1.31s 公式の設定では、sim-0 に送られたのは 30 件中 4 件でした。sim-0 は応答が遅く、処理中の token が溜まるので token-load-scorer の点数が下がり、選ばれにくくなりました。random-picker は負荷を見ないので、sim-0 にも 3 分の 1 程度の 11 件が送られ、client から見た平均 latency は 0.65 秒から 1.31 秒に延びました。\nシナリオ 04: session affinity 複数往復の会話を同じ推論サーバに送り続けると、前の turn までの KV cache を使えます。session-affinity-filter を有効にすると、EPP は選んだ推論サーバを x-session-token という response header で client に返します。client が次のリクエストでこの header を送り返すと、EPP は同じ推論サーバに送ります。\nplugins: - type: session-affinity-filter parameters: strategy: encoded_endpoint_header encodedEndpointHeaderConfig: header: x-session-token 毎回内容の違う 6 件を、token を送り返す場合と送り返さない場合で送りました。\ntoken を送り返さない: sim-0 sim-1 sim-2 sim-0 sim-1 sim-2 token を送り返す : sim-0 sim-0 sim-0 sim-0 sim-0 sim-0 token を送り返すと、6 件とも sim-0 に送られました。token の値は default/sim-0 を base64 にしただけで、署名はありません。そのため client が値を書き換えれば、任意の推論サーバを指定できます。\nシナリオ 05: endpoint の増減と推論サーバの停止 EPP がファイルの変更を検知するのは、公式の設定の file-discovery plugin に watchFile: true を付けているためです。\nplugins: - name: file-discovery type: file-discovery parameters: path: /etc/epp/endpoints.yaml watchFile: true # ファイルの変更を検知して読み直す endpoints.yaml から sim-2 を外し、その後で戻しました。公式の手順にならい、新しい内容を別名のファイルに書いてから mv で置き換えています。sim-2 を外すときは、次の内容に置き換えました。\ncat \u003e endpoints.yaml.tmp \u003c\u003c'YAML' endpoints: - {name: sim-0, address: 172.30.89.10, port: \"8000\"} - {name: sim-1, address: 172.30.89.11, port: \"8000\"} YAML mv endpoints.yaml.tmp endpoints.yaml それぞれの状態で、シナリオ 01 と同じ形のリクエストを 6 件、1 件ずつ送りました。EPP は再起動せずにファイルを読み直し、ログに endpoints file changed, reloading を出しました。\n## sim-2 を外した後 sim-0 3 件 sim-1 3 件 ## sim-2 を戻した後 sim-0 2 件 sim-1 2 件 sim-2 2 件 次に、endpoints.yaml には残したまま sim-1 の container を止めました。\ndocker compose stop sim-1 止めた後の 6 件は sim-0 と sim-2 にだけ送られ、エラーは返りませんでした。EPP は sim-1 の /metrics を取得できなくなりました。sim-1 を候補から外したのは utilization-detector という plugin です。設定ファイルには書いていませんが、EPP が既定で scheduling profile に追加します。EPP の起動ログに出ていた既定値は次のとおりです。\nqueueDepthThreshold: 5 # 待ち行列が 5 件以上なら詰まっているとみなす kvCacheUtilThreshold: 0.8 # KV cache の使用率が 80% 以上なら詰まっているとみなす metricsStalenessThreshold: 200ms # metrics が 200ms 以上更新されなければ古いとみなす stalenessPolicy: saturated # metrics が古い推論サーバは詰まっているとみなす metrics を取れなくなった sim-1 は詰まっているとみなされ、候補から外れました。sim-1 を docker compose start sim-1 で起動し直すと、sim-1 にも振り分けが戻りました。\nシナリオ 06: tenant ごとの priority 制御 1 つの推論基盤を対話用途と batch 用途で共有すると、batch の大量のリクエストが推論サーバの待ち行列を埋め、対話のリクエストが待たされます。llm-d の flow control を有効にすると、EPP は推論サーバが詰まったときにリクエストを自分の queue に溜め、priority の高いものから送ります。\nKubernetes 上では priority を InferenceObjective という custom resource で定義します。Kubernetes の外では、--objectives-file で同じ内容をファイルから渡せます。リクエストは x-llm-d-inference-objective header で objective を指定します。\nobjectives: - name: interactive priority: 100 - name: batch priority: 0 EPP の設定では、feature gate で flow control を有効にしました。また、推論サーバの待ち行列が 1 件でもあれば詰まっているとみなすように queueDepthThreshold を 1 にしました。既定の 5 では、EPP が queue に溜める前に simulator 側の待ち行列にリクエストが入ったためです。\nfeatureGates: - flowControl plugins: - name: utilization-detector type: utilization-detector parameters: queueDepthThreshold: 1 # ... objective batch のリクエストを 60 件同時に送り、0.5 秒後に objective interactive のリクエストを 5 件送りました。3 台の simulator が同時に処理できるのは合わせて 15 件なので、batch の 60 件で詰まった状態になります。\n## flow control なし batch : 60 件 平均 1.56s interactive: 5 件 平均 2.42s ## flow control あり batch : 60 件 平均 1.87s interactive: 5 件 平均 0.79s flow control を有効にすると、interactive の平均 latency は 2.42 秒から 0.79 秒に下がりました。代わりに batch の平均は 1.56 秒から 1.87 秒に延びました。\nシナリオ 07: agentgateway から llm-d に送る シナリオ 06 では、client が自分で x-llm-d-inference-objective header を付けていました。この方法では、batch 用の client でも header に interactive と書けば優先されます。priority は client の申告ではなく、client が誰かによって決めるべきです。\nそこで、前回の記事で使った agentgateway を llm-d の手前に置きました。agentgateway は client の API key を確かめ、API key ごとに決めた objective と tenant を header に入れて llm-d に転送します。client が同じ名前の header を付けていても、agentgateway が上書きします。\nllm: policies: apiKey: keys: - key: $CHAT_KEY metadata: team: team-chat objective: interactive - key: $BATCH_KEY metadata: team: team-batch objective: batch transformations: request: set: x-llm-d-inference-fairness-id: apiKey.team x-llm-d-inference-objective: apiKey.objective # 転送先は llm-d の Envoy (http://127.0.0.1:8081/v1) apiKey.objective は、認証に使った API key の metadata.objective を指す CEL 式です。\nこのシナリオで確かめたことは次の 2 つです。\nbatch の API key を使う client が header で interactive を名乗っても、batch として扱われるか client が API key だけを送り、llm-d 用の header を付けなくても、シナリオ 06 と同じく interactive が優先されるか 1. header で interactive を名乗っても batch として扱われるか batch の API key に加えて、x-llm-d-inference-objective: interactive header を付けたリクエストを 1 件送りました。EPP がどの tenant と priority として受け取ったかは、EPP の metrics で確認しました。\nEPP に届いた値: fairness_id=team-batch priority=0 結果、client が付けた interactive は、agentgateway が API key の metadata の batch で上書きしました。EPP は objective batch を、シナリオ 06 の objectives.yaml で priority 0 に対応付けています。そのため EPP には priority 0 として届きました。interactive として届いていれば priority 100 になります。\n2. API key だけで interactive が優先されるか client は Authorization header に API key だけを付け、llm-d 用の header は付けずに送りました。シナリオ 06 と同じく、batch の API key で 60 件を同時に送り、0.5 秒後に chat の API key で 5 件送りました。\nbatch : 60 件 平均 2.07s interactive: 5 件 平均 1.21s interactive の平均 latency は 1.21 秒で、batch の 2.07 秒より短くなりました。シナリオ 06 で flow control を使わなかったときの interactive は平均 2.42 秒だったので、agentgateway が付けた header で priority 制御が効いたことが分かります。\n2 つの結果から、agentgateway と llm-d は次のように役割を分けられることが分かりました。agentgateway は API key で client を認証し、その client の tenant と priority を決めます。llm-d は agentgateway が付けた header に従い、送り先の推論サーバと処理の順番を決めます。client は API key だけを持てばよく、priority を偽ることもできません。\n気になった点 下記は検証中に気になった点です。\nendpoints.yaml には IPv4 アドレスしか書けないので、compose で container の IP アドレスを固定する必要がありました。 EPP の metrics endpoint の認証は Kubernetes の TokenReview API を使うので、Kubernetes の外では無効にするしかありません。別のホストから metrics を取得するなら、network 側で接続元を絞る必要があります。 file-discovery では data source が 1 つ以上必要です。random-picker だけの設定で metrics の取得も外したところ、EPP は data layer enabled but no data sources configured で起動時に終了しました。 session-affinity-filter は v1.1.0 では Alpha で、EPP に --allow-experimental-plugins を付けないと起動時にエラーで終了します。また x-session-token には署名がありません。 prefix-cache-affinity-filter のパラメータ peakPrefillThroughput の既定値は、公式の手順によると H100 上の Qwen3-32B で測った値です。実際の GPU で使うなら、自分の環境で測り直す必要があります。 推論サーバの起動と停止、endpoints.yaml の更新は、Kubernetes なしでは利用者が別の仕組みで行います。止まった推論サーバは候補から外れますが、一覧には残ります。 まとめ llm-d の router を、Kubernetes なしの docker compose で動かしました。file-discovery plugin で推論サーバの一覧をファイルから読むと、それ以外の EPP の設定は Kubernetes 上と同じものを使えました。GPU が無くても、llm-d-inference-sim を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、priority 制御を確認できました。\nagentgateway と組み合わせると、agentgateway が API key で tenant と priority を決め、llm-d がその header を見て送り先と処理順を決めます。client は API key だけを送れば済み、llm-d 用の header を詐称できません。\n",
+  "wordCount" : "1853",
+  "inLanguage": "ja",
+  "image": "https://jedipunkz.rocks/images/social-card-base_hu_2aff9bcaa297b431.jpg",
+  "datePublished": "2026-12-08T12:00:00+09:00",
+  "dateModified": "2026-12-08T12:00:00+09:00",
+  "author":{
+    "@type": "Person",
+    "name": "jedipunkz"
+  },
+  "mainEntityOfPage": {
+    "@type": "WebPage",
+    "@id": "https://jedipunkz.rocks/post/llm-d/"
+  },
+  "publisher": {
+    "@type": "Person",
+    "name": "jedipunkz 🚀 のブログ",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://jedipunkz.rocks/jedipunkz.jpg"
+    }
+  }
+}
+</script>
+
+</head>
+
+<body class="" id="top">
+<script>
+    if (localStorage.getItem("pref-theme") === "dark") {
+        document.body.classList.add('dark');
+    } else if (localStorage.getItem("pref-theme") === "light") {
+        document.body.classList.remove('dark')
+    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.body.classList.add('dark');
+    }
+
+</script>
+
+<header class="header">
+    <nav class="nav">
+        <div class="logo">
+            <a href="https://jedipunkz.rocks/" accesskey="h" title="jedipunkz (Alt + H)">jedipunkz</a>
+            <div class="logo-switches">
+                <button id="theme-toggle" accesskey="t" title="(Alt + T)" aria-label="Toggle theme">
+                    <svg id="moon" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                    <svg id="sun" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="5"></circle>
+                        <line x1="12" y1="1" x2="12" y2="3"></line>
+                        <line x1="12" y1="21" x2="12" y2="23"></line>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                        <line x1="1" y1="12" x2="3" y2="12"></line>
+                        <line x1="21" y1="12" x2="23" y2="12"></line>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <ul id="menu">
+            <li>
+                <a href="https://jedipunkz.rocks/about" title="About Me">
+                    <span>About Me</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+</header>
+<main class="main">
+
+<article class="post-single">
+  <header class="post-header">
+    <div class="breadcrumbs"><a href="https://jedipunkz.rocks/">ホーム</a>&nbsp;»&nbsp;<a href="https://jedipunkz.rocks/post/">Posts</a></div>
+    <h1 class="post-title entry-hint-parent">
+      llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する
+    </h1>
+    <div class="post-description">
+      分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました
+    </div>
+    <div class="post-meta"><span title='2026-12-08 12:00:00 +0900 +0900'>2026-12-08</span>&nbsp;·&nbsp;9 分&nbsp;·&nbsp;jedipunkz
+
+</div>
+  </header> 
+  <div class="post-content"><p>こんにちは。<a href="https://x.com/jedipunkz">ジェダイパンくず🍞</a> です。</p>
+<p>以前の記事 <a href="/post/agent-gateway/">agentgateway</a> では、エージェントから LLM への通信を gateway に通しました。LLM を自前の推論サーバを複数台並べて提供する場合は、gateway の先に、リクエストごとに送り先の推論サーバへリクエストを 振り分けるレイヤが必要です。このレイヤを担う OSS が <a href="https://github.com/llm-d/llm-d">llm-d</a> です。llm-d は 2026 年 10 月に 1.0 が、12 月 7 日に v1.1.0 がリリースされました。</p>
+<p>llm-d は Kubernetes 上で動かす前提のプロジェクトに見えます。しかし 2026 年 5 月の公式ブログ <a href="https://llm-d.ai/blog/running-llm-d-without-kubernetes">No Kubernetes? No Problem: llm-d Now Runs Anywhere</a> で、Kubernetes なしで動かす方法が紹介されました。このブログは、推論サーバの一覧をファイルから読む file-discovery plugin の設計と、Slurm や Ray の環境で使う動機を説明しています。</p>
+<p>この記事では、ブログに加えて次のことを行いました。</p>
+<ul>
+<li>llm-d の router を docker compose で動かし、推論サーバには GPU 不要の simulator を使った</li>
+<li>prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減を、振り分け先と latency の数値で確かめた</li>
+<li><code>--objectives-file</code> を使い、Kubernetes の外でも tenant ごとの priority 制御が効くことを確かめた</li>
+<li>agentgateway を手前に置き、API key から tenant と priority を決めるようにした</li>
+</ul>
+<p>これらを行い llm-d の基本的な動作を理解するのが目的です。</p>
+<p>コードは下記の検証リポジトリの <code>llm-d/</code> ディレクトリに置いてあります。</p>
+<p><a href="https://github.com/jedipunkz/agent-gateway-playground/tree/main/llm-d">https://github.com/jedipunkz/agent-gateway-playground/tree/main/llm-d</a></p>
+<p>検証したバージョンは llm-d-router v1.1.0、llm-d-inference-sim v1.1.0、Envoy v1.33.2、agentgateway v1.7.0 です。環境は WSL2 上の Linux で、Docker 29.1.3 と Docker Compose 2.40.3 を使いました。</p>
+<h2 id="llm-d-の仕組み">llm-d の仕組み<a hidden class="anchor" aria-hidden="true" href="#llm-d-の仕組み">#</a></h2>
+<p>llm-d の router の構成は次の図のとおりです。</p>
+<pre class="mermaid">
+  flowchart LR
+  K[(&#34;InferencePool&lt;br/&gt;Kubernetes&#34;)] -.-&gt;|&#34;(1)&#34;| EPP
+  F[(&#34;endpoints.yaml&lt;br/&gt;file-discovery&#34;)] -.-&gt;|&#34;(1)&#34;| EPP
+  subgraph EPP[&#34;EPP&#34;]
+    direction TB
+    FL[filter] --&gt; SC[scorer] --&gt; PK[picker]
+  end
+  EPP -.-&gt;|&#34;(2) /metrics&#34;| M1
+  C[client] --&gt;|&#34;(3)&#34;| PX[&#34;proxy&lt;br/&gt;Envoy&#34;]
+  PX --&gt;|&#34;(4) ext_proc&#34;| EPP
+  EPP --&gt;|&#34;(5) 送り先&#34;| PX
+  PX --&gt;|&#34;(6)&#34;| M1[&#34;推論サーバ&lt;br/&gt;vLLM など&#34;]
+  PX --&gt; M2[&#34;推論サーバ&#34;]
+  PX --&gt; M3[&#34;推論サーバ&#34;]
+</pre>
+<p>llm-d の router は、Kubernetes の <a href="https://gateway-api-inference-extension.sigs.k8s.io/">Gateway API Inference Extension</a> の仕組みの上に作られています。router は次の 2 つのプロセスで構成されます。</p>
+<ul>
+<li>proxy: client からリクエストを受け、推論サーバに転送する。今回は Envoy を使う</li>
+<li>EPP (Endpoint Picker): リクエストの中身と各推論サーバの状態を見て、送り先を 1 台選ぶ</li>
+</ul>
+<p>図の番号ごとの処理は次のとおりです。</p>
+<ol>
+<li>EPP が推論サーバの一覧を得ます。Kubernetes 上では InferencePool という custom resource と Pod の情報から得ます。file-discovery plugin を使うと、YAML ファイルから読みます。Kubernetes なしで動かすときに変わるのはこの部分だけで、2 以降は Kubernetes 上と同じです。</li>
+<li>EPP が各推論サーバの <code>/metrics</code> を定期的に取得し、待ち行列の長さや KV cache の使用率を把握します。</li>
+<li>client が proxy にリクエストを送ります。</li>
+<li>proxy がリクエストを EPP に渡します。proxy と EPP は、Envoy の <a href="https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_proc_filter">External Processing (ext_proc)</a> という gRPC の仕組みでつながります。</li>
+<li>EPP が plugin を filter、scorer、picker の順に実行して送り先を 1 台選びます。filter は候補の推論サーバを絞り、scorer は残った候補に点数を付け、picker は点数を見て 1 台選びます。EPP は選んだ推論サーバのアドレスを <code>x-gateway-destination-endpoint</code> header に入れて proxy に返します。</li>
+<li>proxy の <code>ORIGINAL_DST</code> cluster が、header のアドレスへリクエストを転送します。proxy の設定には推論サーバの一覧を書きません。</li>
+</ol>
+<p>公式リポジトリには Kubernetes なしで動かす手順 <a href="https://github.com/llm-d/llm-d/tree/main/guides/no-kubernetes-deployment">guides/no-kubernetes-deployment</a> があります。この手順は <code>docker run</code> のコマンドを順に実行する形で、推論サーバには GPU 上の vLLM を使っています。今回はこの手順の設定ファイルを元に、docker compose の構成を作りました。</p>
+<h2 id="構成図">構成図<a hidden class="anchor" aria-hidden="true" href="#構成図">#</a></h2>
+<p>下記が今回検証のために作った構成です。</p>
+<pre class="mermaid">
+  flowchart LR
+  C[client] --&gt;|:8081| E[Envoy]
+  A[agentgateway&lt;br/&gt;シナリオ 07] --&gt;|:8081| E
+  E &lt;--&gt;|ext_proc gRPC :9002| P[EPP&lt;br/&gt;file-discovery]
+  P -.-&gt;|&#34;endpoints.yaml&#34;| F[(&#34;epp/&#34;)]
+  P -.-&gt;|&#34;/metrics&#34;| S0
+  E --&gt;|x-gateway-destination-endpoint| S0[sim-0]
+  E --&gt; S1[sim-1]
+  E --&gt; S2[sim-2]
+</pre>
+<p>推論サーバには <a href="https://github.com/llm-d/llm-d-inference-sim">llm-d-inference-sim</a> を 3 台並べました。llm-d-inference-sim は vLLM と同じ形式の API と Prometheus metrics を返す simulator で、GPU なしで動きます。</p>
+<p>各シナリオは前述した検証用レポジトリ内の <code>run.sh</code> で実行します。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl"><span class="nb">cd</span> llm-d
+</span></span><span class="line"><span class="cl">./scenarios/01-basic/run.sh
+</span></span></code></pre></div><h3 id="compose-の構成">compose の構成<a hidden class="anchor" aria-hidden="true" href="#compose-の構成">#</a></h3>
+<p>file-discovery plugin の endpoint 一覧には、IPv4 アドレスしか書けません。ホスト名は名前解決されません。そこで compose の network の subnet を固定し、各 container に IP アドレスを割り当てました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">services</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">sim-0</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l">ghcr.io/llm-d/llm-d-inference-sim:v1.1.0</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">model=${MODEL:-Qwen/Qwen3-0.6B}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">max-num-seqs=${SIM_MAX_NUM_SEQS:-5}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">time-to-first-token=${SIM0_TTFT:-${SIM_TTFT:-200ms}}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">inter-token-latency=${SIM_ITL:-20ms}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c"># ...</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">networks</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">llmd</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">ipv4_address</span><span class="p">:</span><span class="w"> </span><span class="m">172.30.89.10</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># sim-1 は 172.30.89.11、sim-2 は 172.30.89.12</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">networks</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">llmd</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">ipam</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">config</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span>- <span class="nt">subnet</span><span class="p">:</span><span class="w"> </span><span class="m">172.30.89.0</span><span class="l">/24</span><span class="w">
+</span></span></span></code></pre></div><p>EPP が読む <code>endpoints.yaml</code> には、この IP アドレスを書きます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">endpoints</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">sim-0</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">address</span><span class="p">:</span><span class="w"> </span><span class="m">172.30.89.10</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="s2">&#34;8000&#34;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">sim-1</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">address</span><span class="p">:</span><span class="w"> </span><span class="m">172.30.89.11</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="s2">&#34;8000&#34;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">sim-2</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">address</span><span class="p">:</span><span class="w"> </span><span class="m">172.30.89.12</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="s2">&#34;8000&#34;</span><span class="w">
+</span></span></span></code></pre></div><p>EPP の起動引数です。<code>--pool-name</code> と <code>--pool-namespace</code> は本来 InferencePool を指定する引数で、file-discovery ではラベルとしてだけ使われます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="w">  </span><span class="nt">epp</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l">ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">config-file=/etc/epp/${EPP_CONFIG:-config.yaml}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">pool-name=file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">pool-namespace=default</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">objectives-file=/etc/epp/objectives.yaml</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">grpc-port=9002</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">metrics-port=9090</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">secure-serving=false</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">metrics-endpoint-auth=false</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">health-checking=true</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">allow-experimental-plugins=${EPP_ALLOW_EXPERIMENTAL:-false}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">volumes</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="l">${EPP_DIR:-./epp}:/etc/epp:ro</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">ports</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="m">127.0.0.1</span><span class="p">:</span><span class="m">9090</span><span class="p">:</span><span class="m">9090</span><span class="w">
+</span></span></span></code></pre></div><p>公式の手順から変えたのは <code>--metrics-endpoint-auth=false</code> です。EPP の metrics endpoint は既定で認証が有効で、認証には Kubernetes の TokenReview API を使います。Kubernetes の外では TokenReview API が無いので認証を無効にし、host 側へは <code>127.0.0.1</code> にだけ公開しました。</p>
+<p>EPP の設定ファイルは公式の手順と同じです。以降、この設定をこの記事では「公式の設定」と呼びます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l">llm-d.ai/v1</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l">EndpointPickerConfig</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">parameters</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l">/etc/epp/endpoints.yaml</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">watchFile</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">approx-prefix-cache-producer</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">inflight-load-producer</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">prefix-cache-affinity-filter</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">metrics-source</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">metrics-data-source</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">metrics-extractor</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">core-metrics-extractor</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">schedulingProfiles</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">default</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">prefix-cache-affinity-filter</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">dataLayer</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">injectDefaults</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">discovery</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">endpoints</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">sources</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">metrics-source</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">extractors</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">metrics-extractor</span><span class="w">
+</span></span></span></code></pre></div><p>Kubernetes 上の設定との違いは、<code>dataLayer.discovery.endpoints.pluginRef</code> に file-discovery を指定している部分だけです。<code>metrics-source</code> は各推論サーバの <code>/metrics</code> を定期的に取得し、待ち行列の長さや KV cache の使用率を EPP に渡します。</p>
+<p>Envoy の設定も公式の手順を元にしました。転送先を確認するために、access log に <code>%UPSTREAM_HOST%</code> を出しています。Envoy の access log は既定で 10 秒ごとにしか書き出されないので、<code>--file-flush-interval-msec 200</code> を付けて起動しました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">clusters</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">original_destination_cluster</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">ORIGINAL_DST</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">lb_policy</span><span class="p">:</span><span class="w"> </span><span class="l">CLUSTER_PROVIDED</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">original_dst_lb_config</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">use_http_header</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">http_header_name</span><span class="p">:</span><span class="w"> </span><span class="l">x-gateway-destination-endpoint</span><span class="w">
+</span></span></span></code></pre></div><h2 id="シナリオ-01-epp-を通して推論サーバに届ける">シナリオ 01: EPP を通して推論サーバに届ける<a hidden class="anchor" aria-hidden="true" href="#シナリオ-01-epp-を通して推論サーバに届ける">#</a></h2>
+<p>Envoy の <code>:8081</code> に、OpenAI 互換の chat completion のリクエストを 6 件送りました。1 件の応答が返ってから次の 1 件を送ります。user のメッセージは <code>question 1: 3f9a0c...</code> のように、番号と 16 文字のランダムな 16 進数を並べた文字列です。EPP には、prompt の先頭が過去のリクエストと一致すると、そのリクエストを送ったのと同じ推論サーバに送る仕組みがあります。この仕組みはシナリオ 02 で確かめます。6 件の prompt で共通するのは先頭の <code>question </code> だけなので、このシナリオでは prompt の一致によって送り先が偏ることはありません。<code>x-req-id</code> header は、access log とリクエストを突き合わせるために付けた ID です。1 件目のリクエストは次の形で、16 進数の部分は実行のたびに変わります。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl">curl -s http://127.0.0.1:8081/v1/chat/completions <span class="se">\
+</span></span></span><span class="line"><span class="cl">  -H <span class="s1">&#39;Content-Type: application/json&#39;</span> -H <span class="s1">&#39;x-req-id: q1&#39;</span> <span class="se">\
+</span></span></span><span class="line"><span class="cl">  -d <span class="s1">&#39;{&#34;model&#34;:&#34;Qwen/Qwen3-0.6B&#34;,&#34;max_tokens&#34;:20,
+</span></span></span><span class="line"><span class="cl"><span class="s1">       &#34;messages&#34;:[{&#34;role&#34;:&#34;user&#34;,&#34;content&#34;:&#34;question 1: 3f9a0c1b7d2e4a68&#34;}]}&#39;</span>
+</span></span></code></pre></div><p>転送先は Envoy の access log で確認しました。列は左から、リクエストの ID、HTTP status、転送先、処理時間の ms です。以降のシナリオも、特に書かない限りこれと同じ形のリクエストを Envoy に送ります。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">## EPP が endpoints.yaml から読んだ endpoint
+</span></span><span class="line"><span class="cl">sim-0
+</span></span><span class="line"><span class="cl">sim-1
+</span></span><span class="line"><span class="cl">sim-2
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">## Envoy の access log (id status upstream duration_ms)。upstream が EPP の選んだ宛先
+</span></span><span class="line"><span class="cl">q1 200 sim-0 226
+</span></span><span class="line"><span class="cl">q2 200 sim-1 244
+</span></span><span class="line"><span class="cl">q3 200 sim-2 305
+</span></span><span class="line"><span class="cl">q4 200 sim-0 387
+</span></span><span class="line"><span class="cl">q5 200 sim-1 263
+</span></span><span class="line"><span class="cl">q6 200 sim-2 223
+</span></span></code></pre></div><p>EPP は <code>endpoints.yaml</code> から 3 台を読み込みました。Envoy は EPP が選んだ推論サーバに転送し、6 件は 3 台に順番に振り分けられました。</p>
+<h2 id="シナリオ-02-prefix-cache-aware-routing">シナリオ 02: prefix-cache-aware routing<a hidden class="anchor" aria-hidden="true" href="#シナリオ-02-prefix-cache-aware-routing">#</a></h2>
+<p>推論サーバは、処理した prompt の計算結果を KV cache としてメモリに残します。次の prompt の先頭が前の prompt と同じなら、その部分を計算し直さずに済みます。KV cache は推論サーバごとに持つので、効くのは同じ推論サーバに送ったときだけです。</p>
+<p>EPP は、どの推論サーバにどの prompt を送ったかを覚えています。新しい prompt の先頭が、ある推論サーバに送った過去の prompt と 80% 以上一致すれば、EPP は送り先をその推論サーバに絞ります。公式の設定のうち、この処理に関わる部分は次のとおりです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">approx-prefix-cache-producer  </span><span class="w"> </span><span class="c"># 過去に送った prompt との一致率を推定する</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">prefix-cache-affinity-filter  </span><span class="w"> </span><span class="c"># 一致率 80% 以上の推論サーバに候補を絞る</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer             </span><span class="w"> </span><span class="c"># 残った候補に、処理中の token が少ないほど高い点数を付ける</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">schedulingProfiles</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">default</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">prefix-cache-affinity-filter</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer</span><span class="w">
+</span></span></span></code></pre></div><p>比較に使う <code>random-picker</code> の設定は、prompt も負荷も見ずに送り先をランダムに選びます。次の部分以外は公式の設定と同じです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">random-picker</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">schedulingProfiles</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">default</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">random-picker</span><span class="w">
+</span></span></span></code></pre></div><p>同じ system prompt や同じ資料を毎回付けて質問する使い方を想定し、先頭に約 3,400 文字の英文を置いた prompt を作りました。先頭の英文は 4 種類で、文書 A〜D と呼びます。文書 A のリクエストの user のメッセージは次の形です。最後の 16 進数は毎回ランダムに変えます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">Document A, section 01: the checkout service writes orders to the primary database. Document A, section 02: the checkout service writes orders to the primary database. ... (section 40 まで続く)
+</span></span><span class="line"><span class="cl">Question 1 about document A: 8c2f0e1a9b3d
+</span></span></code></pre></div><p>文書ごとに後ろの質問だけを変えた 4 件を、A の 4 件、B の 4 件、C の 4 件、D の 4 件の順に 1 件ずつ送りました。公式の設定と <code>random-picker</code> の設定で同じリクエストを送り、文書ごとに各推論サーバへ何件送られたかを数えました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">## 公式の設定
+</span></span><span class="line"><span class="cl">文書 A: sim-0 に 4 件
+</span></span><span class="line"><span class="cl">文書 B: sim-1 に 4 件
+</span></span><span class="line"><span class="cl">文書 C: sim-2 に 4 件
+</span></span><span class="line"><span class="cl">文書 D: sim-0 に 4 件
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">## random-picker
+</span></span><span class="line"><span class="cl">文書 A: sim-0 に 1 件、sim-1 に 2 件、sim-2 に 1 件
+</span></span><span class="line"><span class="cl">文書 B: sim-0 に 1 件、sim-1 に 1 件、sim-2 に 2 件
+</span></span><span class="line"><span class="cl">文書 C: sim-0 に 1 件、sim-1 に 2 件、sim-2 に 1 件
+</span></span><span class="line"><span class="cl">文書 D: sim-0 に 1 件、sim-2 に 3 件
+</span></span></code></pre></div><p>公式の設定では、同じ文書の 4 件はすべて同じ推論サーバに送られました。2 件目以降は prompt の先頭が 1 件目と一致するので、EPP は 1 件目を処理した推論サーバに KV cache が残っていると判断し、同じ推論サーバに送りました。<code>random-picker</code> は prompt の一致を見ないので、同じ文書でも 2〜3 台にばらけました。</p>
+<h2 id="シナリオ-03-遅い推論サーバを避ける">シナリオ 03: 遅い推論サーバを避ける<a hidden class="anchor" aria-hidden="true" href="#シナリオ-03-遅い推論サーバを避ける">#</a></h2>
+<p>sim-0 だけ応答開始までの時間を 3 秒にし、sim-1 と sim-2 は 200ms のままにしました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">services</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">sim-0</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">time-to-first-token=${SIM0_TTFT:-${SIM_TTFT:-200ms}}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c"># ...</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">sim-1</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- --<span class="l">time-to-first-token=${SIM_TTFT:-200ms}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c"># ...</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># sim-2 は sim-1 と同じ</span><span class="w">
+</span></span></span></code></pre></div><p>compose.yaml では、sim-0 の <code>--time-to-first-token</code> だけを環境変数 <code>SIM0_TTFT</code> で変えられるようにしています。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl"><span class="nv">SIM0_TTFT</span><span class="o">=</span>3s docker compose up -d
+</span></span></code></pre></div><p>EPP 側で負荷を見るのは、公式の設定の次の部分です。<code>inflight-load-producer</code> が、EPP が各推論サーバに送ってまだ応答が終わっていないリクエストと token を数えます。<code>token-load-scorer</code> は、その token が少ない推論サーバほど高い点数を付けます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">inflight-load-producer  </span><span class="w"> </span><span class="c"># 推論サーバごとに処理中のリクエストと token を数える</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer       </span><span class="w"> </span><span class="c"># 処理中の token が少ないほど高い点数を付ける</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">schedulingProfiles</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">default</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">prefix-cache-affinity-filter</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">pluginRef</span><span class="p">:</span><span class="w"> </span><span class="l">token-load-scorer</span><span class="w">
+</span></span></span></code></pre></div><p>リクエストはシナリオ 01 と同じ形で、内容は 1 件ずつ違います。5 つの送信処理を並列に動かし、それぞれが応答を待ってから次の 1 件を送る形で 6 件ずつ、合計 30 件を送りました。同時に処理中のリクエストは最大 5 件です。EPP の設定は、公式の設定とシナリオ 02 で示した <code>random-picker</code> の設定で比べました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">## 公式の設定
+</span></span><span class="line"><span class="cl">sim-0    4 件  平均  3094 ms
+</span></span><span class="line"><span class="cl">sim-1   13 件  平均   276 ms
+</span></span><span class="line"><span class="cl">sim-2   13 件  平均   267 ms
+</span></span><span class="line"><span class="cl">client から見た latency: 平均 0.65s
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">## random-picker
+</span></span><span class="line"><span class="cl">sim-0   11 件  平均  3102 ms
+</span></span><span class="line"><span class="cl">sim-1    9 件  平均   250 ms
+</span></span><span class="line"><span class="cl">sim-2   10 件  平均   302 ms
+</span></span><span class="line"><span class="cl">client から見た latency: 平均 1.31s
+</span></span></code></pre></div><p>公式の設定では、sim-0 に送られたのは 30 件中 4 件でした。sim-0 は応答が遅く、処理中の token が溜まるので <code>token-load-scorer</code> の点数が下がり、選ばれにくくなりました。<code>random-picker</code> は負荷を見ないので、sim-0 にも 3 分の 1 程度の 11 件が送られ、client から見た平均 latency は 0.65 秒から 1.31 秒に延びました。</p>
+<h2 id="シナリオ-04-session-affinity">シナリオ 04: session affinity<a hidden class="anchor" aria-hidden="true" href="#シナリオ-04-session-affinity">#</a></h2>
+<p>複数往復の会話を同じ推論サーバに送り続けると、前の turn までの KV cache を使えます。<code>session-affinity-filter</code> を有効にすると、EPP は選んだ推論サーバを <code>x-session-token</code> という response header で client に返します。client が次のリクエストでこの header を送り返すと、EPP は同じ推論サーバに送ります。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">session-affinity-filter</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">parameters</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">strategy</span><span class="p">:</span><span class="w"> </span><span class="l">encoded_endpoint_header</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">encodedEndpointHeaderConfig</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">header</span><span class="p">:</span><span class="w"> </span><span class="l">x-session-token</span><span class="w">
+</span></span></span></code></pre></div><p>毎回内容の違う 6 件を、token を送り返す場合と送り返さない場合で送りました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">token を送り返さない: sim-0 sim-1 sim-2 sim-0 sim-1 sim-2
+</span></span><span class="line"><span class="cl">token を送り返す    : sim-0 sim-0 sim-0 sim-0 sim-0 sim-0
+</span></span></code></pre></div><p>token を送り返すと、6 件とも sim-0 に送られました。token の値は <code>default/sim-0</code> を base64 にしただけで、署名はありません。そのため client が値を書き換えれば、任意の推論サーバを指定できます。</p>
+<h2 id="シナリオ-05-endpoint-の増減と推論サーバの停止">シナリオ 05: endpoint の増減と推論サーバの停止<a hidden class="anchor" aria-hidden="true" href="#シナリオ-05-endpoint-の増減と推論サーバの停止">#</a></h2>
+<p>EPP がファイルの変更を検知するのは、公式の設定の file-discovery plugin に <code>watchFile: true</code> を付けているためです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">file-discovery</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">parameters</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l">/etc/epp/endpoints.yaml</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">watchFile</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w">   </span><span class="c"># ファイルの変更を検知して読み直す</span><span class="w">
+</span></span></span></code></pre></div><p><code>endpoints.yaml</code> から sim-2 を外し、その後で戻しました。公式の手順にならい、新しい内容を別名のファイルに書いてから <code>mv</code> で置き換えています。sim-2 を外すときは、次の内容に置き換えました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl">cat &gt; endpoints.yaml.tmp <span class="s">&lt;&lt;&#39;YAML&#39;
+</span></span></span><span class="line"><span class="cl"><span class="s">endpoints:
+</span></span></span><span class="line"><span class="cl"><span class="s">  - {name: sim-0, address: 172.30.89.10, port: &#34;8000&#34;}
+</span></span></span><span class="line"><span class="cl"><span class="s">  - {name: sim-1, address: 172.30.89.11, port: &#34;8000&#34;}
+</span></span></span><span class="line"><span class="cl"><span class="s">YAML</span>
+</span></span><span class="line"><span class="cl">mv endpoints.yaml.tmp endpoints.yaml
+</span></span></code></pre></div><p>それぞれの状態で、シナリオ 01 と同じ形のリクエストを 6 件、1 件ずつ送りました。EPP は再起動せずにファイルを読み直し、ログに <code>endpoints file changed, reloading</code> を出しました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">## sim-2 を外した後
+</span></span><span class="line"><span class="cl">sim-0    3 件
+</span></span><span class="line"><span class="cl">sim-1    3 件
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">## sim-2 を戻した後
+</span></span><span class="line"><span class="cl">sim-0    2 件
+</span></span><span class="line"><span class="cl">sim-1    2 件
+</span></span><span class="line"><span class="cl">sim-2    2 件
+</span></span></code></pre></div><p>次に、<code>endpoints.yaml</code> には残したまま sim-1 の container を止めました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl">docker compose stop sim-1
+</span></span></code></pre></div><p>止めた後の 6 件は sim-0 と sim-2 にだけ送られ、エラーは返りませんでした。EPP は sim-1 の <code>/metrics</code> を取得できなくなりました。sim-1 を候補から外したのは <code>utilization-detector</code> という plugin です。設定ファイルには書いていませんが、EPP が既定で scheduling profile に追加します。EPP の起動ログに出ていた既定値は次のとおりです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">queueDepthThreshold: 5               # 待ち行列が 5 件以上なら詰まっているとみなす
+</span></span><span class="line"><span class="cl">kvCacheUtilThreshold: 0.8            # KV cache の使用率が 80% 以上なら詰まっているとみなす
+</span></span><span class="line"><span class="cl">metricsStalenessThreshold: 200ms     # metrics が 200ms 以上更新されなければ古いとみなす
+</span></span><span class="line"><span class="cl">stalenessPolicy: saturated           # metrics が古い推論サーバは詰まっているとみなす
+</span></span></code></pre></div><p>metrics を取れなくなった sim-1 は詰まっているとみなされ、候補から外れました。sim-1 を <code>docker compose start sim-1</code> で起動し直すと、sim-1 にも振り分けが戻りました。</p>
+<h2 id="シナリオ-06-tenant-ごとの-priority-制御">シナリオ 06: tenant ごとの priority 制御<a hidden class="anchor" aria-hidden="true" href="#シナリオ-06-tenant-ごとの-priority-制御">#</a></h2>
+<p>1 つの推論基盤を対話用途と batch 用途で共有すると、batch の大量のリクエストが推論サーバの待ち行列を埋め、対話のリクエストが待たされます。llm-d の flow control を有効にすると、EPP は推論サーバが詰まったときにリクエストを自分の queue に溜め、priority の高いものから送ります。</p>
+<p>Kubernetes 上では priority を InferenceObjective という custom resource で定義します。Kubernetes の外では、<code>--objectives-file</code> で同じ内容をファイルから渡せます。リクエストは <code>x-llm-d-inference-objective</code> header で objective を指定します。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">objectives</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">interactive</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">priority</span><span class="p">:</span><span class="w"> </span><span class="m">100</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">batch</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">priority</span><span class="p">:</span><span class="w"> </span><span class="m">0</span><span class="w">
+</span></span></span></code></pre></div><p>EPP の設定では、feature gate で flow control を有効にしました。また、推論サーバの待ち行列が 1 件でもあれば詰まっているとみなすように <code>queueDepthThreshold</code> を 1 にしました。既定の 5 では、EPP が queue に溜める前に simulator 側の待ち行列にリクエストが入ったためです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">featureGates</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="l">flowControl</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="nt">plugins</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">utilization-detector</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l">utilization-detector</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">parameters</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">queueDepthThreshold</span><span class="p">:</span><span class="w"> </span><span class="m">1</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># ...</span><span class="w">
+</span></span></span></code></pre></div><p>objective <code>batch</code> のリクエストを 60 件同時に送り、0.5 秒後に objective <code>interactive</code> のリクエストを 5 件送りました。3 台の simulator が同時に処理できるのは合わせて 15 件なので、batch の 60 件で詰まった状態になります。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">## flow control なし
+</span></span><span class="line"><span class="cl">batch      : 60 件  平均 1.56s
+</span></span><span class="line"><span class="cl">interactive:  5 件  平均 2.42s
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">## flow control あり
+</span></span><span class="line"><span class="cl">batch      : 60 件  平均 1.87s
+</span></span><span class="line"><span class="cl">interactive:  5 件  平均 0.79s
+</span></span></code></pre></div><p>flow control を有効にすると、interactive の平均 latency は 2.42 秒から 0.79 秒に下がりました。代わりに batch の平均は 1.56 秒から 1.87 秒に延びました。</p>
+<h2 id="シナリオ-07-agentgateway-から-llm-d-に送る">シナリオ 07: agentgateway から llm-d に送る<a hidden class="anchor" aria-hidden="true" href="#シナリオ-07-agentgateway-から-llm-d-に送る">#</a></h2>
+<p>シナリオ 06 では、client が自分で <code>x-llm-d-inference-objective</code> header を付けていました。この方法では、batch 用の client でも header に <code>interactive</code> と書けば優先されます。priority は client の申告ではなく、client が誰かによって決めるべきです。</p>
+<p>そこで、前回の記事で使った agentgateway を llm-d の手前に置きました。agentgateway は client の API key を確かめ、API key ごとに決めた objective と tenant を header に入れて llm-d に転送します。client が同じ名前の header を付けていても、agentgateway が上書きします。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">llm</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">policies</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">apiKey</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">keys</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l">$CHAT_KEY</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">metadata</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">team</span><span class="p">:</span><span class="w"> </span><span class="l">team-chat</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">objective</span><span class="p">:</span><span class="w"> </span><span class="l">interactive</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l">$BATCH_KEY</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">metadata</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">team</span><span class="p">:</span><span class="w"> </span><span class="l">team-batch</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">objective</span><span class="p">:</span><span class="w"> </span><span class="l">batch</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">transformations</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nt">request</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">set</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">x-llm-d-inference-fairness-id</span><span class="p">:</span><span class="w"> </span><span class="l">apiKey.team</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">x-llm-d-inference-objective</span><span class="p">:</span><span class="w"> </span><span class="l">apiKey.objective</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># 転送先は llm-d の Envoy (http://127.0.0.1:8081/v1)</span><span class="w">
+</span></span></span></code></pre></div><p><code>apiKey.objective</code> は、認証に使った API key の <code>metadata.objective</code> を指す CEL 式です。</p>
+<p>このシナリオで確かめたことは次の 2 つです。</p>
+<ol>
+<li>batch の API key を使う client が header で <code>interactive</code> を名乗っても、batch として扱われるか</li>
+<li>client が API key だけを送り、llm-d 用の header を付けなくても、シナリオ 06 と同じく interactive が優先されるか</li>
+</ol>
+<h3 id="1-header-で-interactive-を名乗っても-batch-として扱われるか">1. header で interactive を名乗っても batch として扱われるか<a hidden class="anchor" aria-hidden="true" href="#1-header-で-interactive-を名乗っても-batch-として扱われるか">#</a></h3>
+<p>batch の API key に加えて、<code>x-llm-d-inference-objective: interactive</code> header を付けたリクエストを 1 件送りました。EPP がどの tenant と priority として受け取ったかは、EPP の metrics で確認しました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">EPP に届いた値: fairness_id=team-batch priority=0
+</span></span></code></pre></div><p>結果、client が付けた <code>interactive</code> は、agentgateway が API key の metadata の <code>batch</code> で上書きしました。EPP は objective <code>batch</code> を、シナリオ 06 の <code>objectives.yaml</code> で priority 0 に対応付けています。そのため EPP には priority 0 として届きました。<code>interactive</code> として届いていれば priority 100 になります。</p>
+<h3 id="2-api-key-だけで-interactive-が優先されるか">2. API key だけで interactive が優先されるか<a hidden class="anchor" aria-hidden="true" href="#2-api-key-だけで-interactive-が優先されるか">#</a></h3>
+<p>client は <code>Authorization</code> header に API key だけを付け、llm-d 用の header は付けずに送りました。シナリオ 06 と同じく、batch の API key で 60 件を同時に送り、0.5 秒後に chat の API key で 5 件送りました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-plain" data-lang="plain"><span class="line"><span class="cl">batch      : 60 件  平均 2.07s
+</span></span><span class="line"><span class="cl">interactive:  5 件  平均 1.21s
+</span></span></code></pre></div><p>interactive の平均 latency は 1.21 秒で、batch の 2.07 秒より短くなりました。シナリオ 06 で flow control を使わなかったときの interactive は平均 2.42 秒だったので、agentgateway が付けた header で priority 制御が効いたことが分かります。</p>
+<p>2 つの結果から、agentgateway と llm-d は次のように役割を分けられることが分かりました。agentgateway は API key で client を認証し、その client の tenant と priority を決めます。llm-d は agentgateway が付けた header に従い、送り先の推論サーバと処理の順番を決めます。client は API key だけを持てばよく、priority を偽ることもできません。</p>
+<h2 id="気になった点">気になった点<a hidden class="anchor" aria-hidden="true" href="#気になった点">#</a></h2>
+<p>下記は検証中に気になった点です。</p>
+<ul>
+<li><code>endpoints.yaml</code> には IPv4 アドレスしか書けないので、compose で container の IP アドレスを固定する必要がありました。</li>
+<li>EPP の metrics endpoint の認証は Kubernetes の TokenReview API を使うので、Kubernetes の外では無効にするしかありません。別のホストから metrics を取得するなら、network 側で接続元を絞る必要があります。</li>
+<li>file-discovery では data source が 1 つ以上必要です。<code>random-picker</code> だけの設定で metrics の取得も外したところ、EPP は <code>data layer enabled but no data sources configured</code> で起動時に終了しました。</li>
+<li><code>session-affinity-filter</code> は v1.1.0 では Alpha で、EPP に <code>--allow-experimental-plugins</code> を付けないと起動時にエラーで終了します。また <code>x-session-token</code> には署名がありません。</li>
+<li><code>prefix-cache-affinity-filter</code> のパラメータ <code>peakPrefillThroughput</code> の既定値は、公式の手順によると H100 上の Qwen3-32B で測った値です。実際の GPU で使うなら、自分の環境で測り直す必要があります。</li>
+<li>推論サーバの起動と停止、<code>endpoints.yaml</code> の更新は、Kubernetes なしでは利用者が別の仕組みで行います。止まった推論サーバは候補から外れますが、一覧には残ります。</li>
+</ul>
+<h2 id="まとめ">まとめ<a hidden class="anchor" aria-hidden="true" href="#まとめ">#</a></h2>
+<p>llm-d の router を、Kubernetes なしの docker compose で動かしました。file-discovery plugin で推論サーバの一覧をファイルから読むと、それ以外の EPP の設定は Kubernetes 上と同じものを使えました。GPU が無くても、llm-d-inference-sim を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、priority 制御を確認できました。</p>
+<p>agentgateway と組み合わせると、agentgateway が API key で tenant と priority を決め、llm-d がその header を見て送り先と処理順を決めます。client は API key だけを送れば済み、llm-d 用の header を詐称できません。</p>
+
+
+  </div>
+
+  <footer class="post-footer">
+    <ul class="post-tags">
+      <li><a href="https://jedipunkz.rocks/tags/llm-d/">Llm-D</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/vllm/">VLLM</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/envoy/">Envoy</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/agentgateway/">Agentgateway</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/docker/">Docker</a></li>
+    </ul>
+<nav class="paginav">
+  <a class="next" href="https://jedipunkz.rocks/post/comlink/">
+    <span class="title">次へ »</span>
+    <br>
+    <span>Kotlin 製 Android ターミナルアプリとセッションを維持し続ける Rust 製サーバの開発</span>
+  </a>
+</nav>
+
+
+<ul class="share-buttons">
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on x"
+            href="https://x.com/intent/tweet/?text=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f&amp;hashtags=llm-d%2cvLLM%2cEnvoy%2cagentgateway%2cDocker">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M512 62.554 L 512 449.446 C 512 483.97 483.97 512 449.446 512 L 62.554 512 C 28.03 512 0 483.97 0 449.446 L 0 62.554 C 0 28.03 28.029 0 62.554 0 L 449.446 0 C 483.971 0 512 28.03 512 62.554 Z M 269.951 190.75 L 182.567 75.216 L 56 75.216 L 207.216 272.95 L 63.9 436.783 L 125.266 436.783 L 235.9 310.383 L 332.567 436.783 L 456 436.783 L 298.367 228.367 L 432.367 75.216 L 371.033 75.216 Z M 127.633 110 L 164.101 110 L 383.481 400.065 L 349.5 400.065 Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on linkedin"
+            href="https://www.linkedin.com/shareArticle?mini=true&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f&amp;title=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;summary=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;source=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-288.985,423.278l0,-225.717l-75.04,0l0,225.717l75.04,0Zm270.539,0l0,-129.439c0,-69.333 -37.018,-101.586 -86.381,-101.586c-39.804,0 -57.634,21.891 -67.617,37.266l0,-31.958l-75.021,0c0.995,21.181 0,225.717 0,225.717l75.02,0l0,-126.056c0,-6.748 0.486,-13.492 2.474,-18.315c5.414,-13.475 17.767,-27.434 38.494,-27.434c27.135,0 38.007,20.707 38.007,51.037l0,120.768l75.024,0Zm-307.552,-334.556c-25.674,0 -42.448,16.879 -42.448,39.002c0,21.658 16.264,39.002 41.455,39.002l0.484,0c26.165,0 42.452,-17.344 42.452,-39.002c-0.485,-22.092 -16.241,-38.954 -41.943,-39.002Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on reddit"
+            href="https://reddit.com/submit?url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f&title=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-3.446,265.638c0,-22.964 -18.616,-41.58 -41.58,-41.58c-11.211,0 -21.361,4.457 -28.841,11.666c-28.424,-20.508 -67.586,-33.757 -111.204,-35.278l18.941,-89.121l61.884,13.157c0.756,15.734 13.642,28.29 29.56,28.29c16.407,0 29.706,-13.299 29.706,-29.701c0,-16.403 -13.299,-29.702 -29.706,-29.702c-11.666,0 -21.657,6.792 -26.515,16.578l-69.105,-14.69c-1.922,-0.418 -3.939,-0.042 -5.585,1.036c-1.658,1.073 -2.811,2.761 -3.224,4.686l-21.152,99.438c-44.258,1.228 -84.046,14.494 -112.837,35.232c-7.468,-7.164 -17.589,-11.591 -28.757,-11.591c-22.965,0 -41.585,18.616 -41.585,41.58c0,16.896 10.095,31.41 24.568,37.918c-0.639,4.135 -0.99,8.328 -0.99,12.576c0,63.977 74.469,115.836 166.33,115.836c91.861,0 166.334,-51.859 166.334,-115.836c0,-4.218 -0.347,-8.387 -0.977,-12.493c14.564,-6.47 24.735,-21.034 24.735,-38.001Zm-119.474,108.193c-20.27,20.241 -59.115,21.816 -70.534,21.816c-11.428,0 -50.277,-1.575 -70.522,-21.82c-3.007,-3.008 -3.007,-7.882 0,-10.889c3.003,-2.999 7.882,-3.003 10.885,0c12.777,12.781 40.11,17.317 59.637,17.317c19.522,0 46.86,-4.536 59.657,-17.321c3.016,-2.999 7.886,-2.995 10.885,0.008c3.008,3.011 3.003,7.882 -0.008,10.889Zm-5.23,-48.781c-16.373,0 -29.701,-13.324 -29.701,-29.698c0,-16.381 13.328,-29.714 29.701,-29.714c16.378,0 29.706,13.333 29.706,29.714c0,16.374 -13.328,29.698 -29.706,29.698Zm-160.386,-29.702c0,-16.381 13.328,-29.71 29.714,-29.71c16.369,0 29.689,13.329 29.689,29.71c0,16.373 -13.32,29.693 -29.689,29.693c-16.386,0 -29.714,-13.32 -29.714,-29.693Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on facebook"
+            href="https://facebook.com/sharer/sharer.php?u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-106.468,0l0,-192.915l66.6,0l12.672,-82.621l-79.272,0l0,-53.617c0,-22.603 11.073,-44.636 46.58,-44.636l36.042,0l0,-70.34c0,0 -32.71,-5.582 -63.982,-5.582c-65.288,0 -107.96,39.569 -107.96,111.204l0,62.971l-72.573,0l0,82.621l72.573,0l0,192.915l-191.104,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on whatsapp"
+            href="https://api.whatsapp.com/send?text=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b%20-%20https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-58.673,127.703c-33.842,-33.881 -78.847,-52.548 -126.798,-52.568c-98.799,0 -179.21,80.405 -179.249,179.234c-0.013,31.593 8.241,62.428 23.927,89.612l-25.429,92.884l95.021,-24.925c26.181,14.28 55.659,21.807 85.658,21.816l0.074,0c98.789,0 179.206,-80.413 179.247,-179.243c0.018,-47.895 -18.61,-92.93 -52.451,-126.81Zm-126.797,275.782l-0.06,0c-26.734,-0.01 -52.954,-7.193 -75.828,-20.767l-5.441,-3.229l-56.386,14.792l15.05,-54.977l-3.542,-5.637c-14.913,-23.72 -22.791,-51.136 -22.779,-79.287c0.033,-82.142 66.867,-148.971 149.046,-148.971c39.793,0.014 77.199,15.531 105.329,43.692c28.128,28.16 43.609,65.592 43.594,105.4c-0.034,82.149 -66.866,148.983 -148.983,148.984Zm81.721,-111.581c-4.479,-2.242 -26.499,-13.075 -30.604,-14.571c-4.105,-1.495 -7.091,-2.241 -10.077,2.241c-2.986,4.483 -11.569,14.572 -14.182,17.562c-2.612,2.988 -5.225,3.364 -9.703,1.12c-4.479,-2.241 -18.91,-6.97 -36.017,-22.23c-13.314,-11.876 -22.304,-26.542 -24.916,-31.026c-2.612,-4.484 -0.279,-6.908 1.963,-9.14c2.016,-2.007 4.48,-5.232 6.719,-7.847c2.24,-2.615 2.986,-4.484 4.479,-7.472c1.493,-2.99 0.747,-5.604 -0.374,-7.846c-1.119,-2.241 -10.077,-24.288 -13.809,-33.256c-3.635,-8.733 -7.327,-7.55 -10.077,-7.688c-2.609,-0.13 -5.598,-0.158 -8.583,-0.158c-2.986,0 -7.839,1.121 -11.944,5.604c-4.105,4.484 -15.675,15.32 -15.675,37.364c0,22.046 16.048,43.342 18.287,46.332c2.24,2.99 31.582,48.227 76.511,67.627c10.685,4.615 19.028,7.371 25.533,9.434c10.728,3.41 20.492,2.929 28.209,1.775c8.605,-1.285 26.499,-10.833 30.231,-21.295c3.732,-10.464 3.732,-19.431 2.612,-21.298c-1.119,-1.869 -4.105,-2.99 -8.583,-5.232Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on telegram"
+            href="https://telegram.me/share/url?text=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f">
+            <svg version="1.1" xml:space="preserve" viewBox="2 2 28 28" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M26.49,29.86H5.5a3.37,3.37,0,0,1-2.47-1,3.35,3.35,0,0,1-1-2.47V5.48A3.36,3.36,0,0,1,3,3,3.37,3.37,0,0,1,5.5,2h21A3.38,3.38,0,0,1,29,3a3.36,3.36,0,0,1,1,2.46V26.37a3.35,3.35,0,0,1-1,2.47A3.38,3.38,0,0,1,26.49,29.86Zm-5.38-6.71a.79.79,0,0,0,.85-.66L24.73,9.24a.55.55,0,0,0-.18-.46.62.62,0,0,0-.41-.17q-.08,0-16.53,6.11a.59.59,0,0,0-.41.59.57.57,0,0,0,.43.52l4,1.24,1.61,4.83a.62.62,0,0,0,.63.43.56.56,0,0,0,.4-.17L16.54,20l4.09,3A.9.9,0,0,0,21.11,23.15ZM13.8,20.71l-1.21-4q8.72-5.55,8.78-5.55c.15,0,.23,0,.23.16a.18.18,0,0,1,0,.06s-2.51,2.3-7.52,6.8Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する on ycombinator"
+            href="https://news.ycombinator.com/submitlink?t=llm-d%20%e3%81%ae%e6%8e%a8%e8%ab%96%e3%83%ab%e3%83%bc%e3%83%86%e3%82%a3%e3%83%b3%e3%82%b0%e3%82%92%20Kubernetes%2c%20GPU%20%e3%81%aa%e3%81%97%e3%81%ab%20docker%20compose%20%e3%81%a7%e6%a4%9c%e8%a8%bc%e3%81%97%e5%9f%ba%e6%9c%ac%e5%8b%95%e4%bd%9c%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fllm-d%2f">
+            <svg version="1.1" xml:space="preserve" width="30px" height="30px" viewBox="0 0 512 512" fill="currentColor"
+                xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+                <path
+                    d="M449.446 0C483.971 0 512 28.03 512 62.554L512 449.446C512 483.97 483.97 512 449.446 512L62.554 512C28.03 512 0 483.97 0 449.446L0 62.554C0 28.03 28.029 0 62.554 0L449.446 0ZM183.8767 87.9921H121.8427L230.6673 292.4508V424.0079H281.3328V292.4508L390.1575 87.9921H328.1233L256 238.2489z" />
+            </svg>
+        </a>
+    </li>
+</ul>
+
+  </footer>
+</article>
+    </main>
+    
+<footer class="footer">
+        <span>&copy; 2026 <a href="https://jedipunkz.rocks/">jedipunkz 🚀 のブログ</a></span> · 
+
+    <span>
+        Powered by
+        <a href="https://gohugo.io/" rel="noopener noreferrer" target="_blank">Hugo</a> &
+        <a href="https://github.com/adityatelange/hugo-PaperMod/" rel="noopener" target="_blank">PaperMod</a>
+    </span>
+</footer>
+<a href="#top" aria-label="go to top" title="Go to Top (Alt + G)" class="top-link" id="top-link" accesskey="g">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 6" fill="currentColor">
+        <path d="M12 6H0l6-6z" />
+    </svg>
+</a><script type="module">
+  if (document.querySelector("pre.mermaid")) {
+    const { default: mermaid } = await import(
+      "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
+    );
+    
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "base",
+      themeVariables: {
+        darkMode: true,
+        background: "#1a1b26",
+        mainBkg: "#24283b",
+        primaryColor: "#24283b",
+        primaryTextColor: "#c0caf5",
+        primaryBorderColor: "#7aa2f7",
+        secondaryColor: "#414868",
+        secondaryTextColor: "#c0caf5",
+        secondaryBorderColor: "#565f89",
+        tertiaryColor: "#1f2335",
+        tertiaryTextColor: "#c0caf5",
+        tertiaryBorderColor: "#565f89",
+        lineColor: "#7dcfff",
+        textColor: "#c0caf5",
+        nodeTextColor: "#c0caf5",
+        edgeLabelBackground: "#1a1b26",
+        clusterBkg: "#1f2335",
+        clusterBorder: "#565f89",
+        titleColor: "#c0caf5"
+      }
+    });
+    await mermaid.run();
+  }
+</script>
+
+
+<script>
+    let menu = document.getElementById('menu')
+    if (menu) {
+        menu.scrollLeft = localStorage.getItem("menu-scroll-position");
+        menu.onscroll = function () {
+            localStorage.setItem("menu-scroll-position", menu.scrollLeft);
+        }
+    }
+
+    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+        anchor.addEventListener("click", function (e) {
+            e.preventDefault();
+            var id = this.getAttribute("href").substr(1);
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView({
+                    behavior: "smooth"
+                });
+            } else {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView();
+            }
+            if (id === "top") {
+                history.replaceState(null, null, " ");
+            } else {
+                history.pushState(null, null, `#${id}`);
+            }
+        });
+    });
+
+</script>
+<script>
+    var mybutton = document.getElementById("top-link");
+    window.onscroll = function () {
+        if (document.body.scrollTop > 800 || document.documentElement.scrollTop > 800) {
+            mybutton.style.visibility = "visible";
+            mybutton.style.opacity = "1";
+        } else {
+            mybutton.style.visibility = "hidden";
+            mybutton.style.opacity = "0";
+        }
+    };
+
+</script>
+<script>
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+        if (document.body.className.includes("dark")) {
+            document.body.classList.remove('dark');
+            localStorage.setItem("pref-theme", 'light');
+        } else {
+            document.body.classList.add('dark');
+            localStorage.setItem("pref-theme", 'dark');
+        }
+    })
+
+</script>
+<script>
+    document.querySelectorAll('pre > code').forEach((codeblock) => {
+        const container = codeblock.parentNode.parentNode;
+
+        const copybutton = document.createElement('button');
+        copybutton.classList.add('copy-code');
+        copybutton.innerHTML = 'コピー';
+
+        function copyingDone() {
+            copybutton.innerHTML = 'コピーされました!';
+            setTimeout(() => {
+                copybutton.innerHTML = 'コピー';
+            }, 2000);
+        }
+
+        copybutton.addEventListener('click', (cb) => {
+            if ('clipboard' in navigator) {
+                navigator.clipboard.writeText(codeblock.textContent);
+                copyingDone();
+                return;
+            }
+
+            const range = document.createRange();
+            range.selectNodeContents(codeblock);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            try {
+                document.execCommand('copy');
+                copyingDone();
+            } catch (e) { };
+            selection.removeRange(range);
+        });
+
+        if (container.classList.contains("highlight")) {
+            container.appendChild(copybutton);
+        } else if (container.parentNode.firstChild == container) {
+            
+        } else if (codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.nodeName == "TABLE") {
+            
+            codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.appendChild(copybutton);
+        } else {
+            
+            codeblock.parentNode.appendChild(copybutton);
+        }
+    });
+</script>
+</body>
+
+</html>
