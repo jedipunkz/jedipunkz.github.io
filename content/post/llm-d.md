@@ -1,5 +1,5 @@
 ---
-title: "llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証した"
+title: "llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する"
 description: "分散推論の router である llm-d v1.1.0 を、file-discovery plugin で Kubernetes なしの docker compose 上に構築し、GPU 不要の inference simulator を相手に prefix-cache-aware routing、負荷回避、session affinity、endpoint の増減、tenant ごとの priority 制御、agentgateway との連携を確認しました"
 date: 2026-12-08T12:00:00+09:00
 tags: ["llm-d", "vLLM", "Envoy", "agentgateway", "Docker"]
