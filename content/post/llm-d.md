@@ -8,7 +8,7 @@ draft: false
 ---
 こんにちは。[ジェダイパンくず🍞](https://x.com/jedipunkz) です。
 
-前回の記事 [agentgateway](/post/agent-gateway/) では、エージェントから LLM への通信を gateway に通しました。LLM を自前の推論サーバを複数台並べて提供する場合は、gateway の先に、リクエストごとに送り先の推論サーバへリクエストを 振り分けるレイヤが必要です。このレイヤを担う OSS が [llm-d](https://github.com/llm-d/llm-d) です。llm-d は 2026 年 10 月に 1.0 が、12 月 7 日に v1.1.0 がリリースされました。
+以前の記事 [agentgateway](/post/agent-gateway/) では、エージェントから LLM への通信を gateway に通しました。LLM を自前の推論サーバを複数台並べて提供する場合は、gateway の先に、リクエストごとに送り先の推論サーバへリクエストを 振り分けるレイヤが必要です。このレイヤを担う OSS が [llm-d](https://github.com/llm-d/llm-d) です。llm-d は 2026 年 10 月に 1.0 が、12 月 7 日に v1.1.0 がリリースされました。
 
 llm-d は Kubernetes 上で動かす前提のプロジェクトに見えます。しかし 2026 年 5 月の公式ブログ [No Kubernetes? No Problem: llm-d Now Runs Anywhere](https://llm-d.ai/blog/running-llm-d-without-kubernetes) で、Kubernetes なしで動かす方法が紹介されました。このブログは、推論サーバの一覧をファイルから読む file-discovery plugin の設計と、Slurm や Ray の環境で使う動機を説明しています。
 
@@ -19,7 +19,9 @@ llm-d は Kubernetes 上で動かす前提のプロジェクトに見えます�
 - `--objectives-file` を使い、Kubernetes の外でも tenant ごとの priority 制御が効くことを確かめた
 - agentgateway を手前に置き、API key から tenant と priority を決めるようにした
 
-コードは前回のリポジトリの `llm-d/` ディレクトリに置いてあります。
+これらを行い llm-d の基本的な動作を理解するのが目的です。
+
+コードは下記の検証リポジトリの `llm-d/` ディレクトリに置いてあります。
 
 https://github.com/jedipunkz/agent-gateway-playground/tree/main/llm-d
 
@@ -64,6 +66,8 @@ llm-d の router は、Kubernetes の [Gateway API Inference Extension](https://
 
 ## 構成図
 
+下記が今回検証のために作った構成です。
+
 ```mermaid
 flowchart LR
   C[client] -->|:8081| E[Envoy]
@@ -76,9 +80,9 @@ flowchart LR
   E --> S2[sim-2]
 ```
 
-推論サーバには [llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) を 3 台並べました。llm-d-inference-sim は vLLM と同じ形式の API と Prometheus metrics を返す simulator で、GPU なしで動きます。応答開始までの時間は `--time-to-first-token`、1 token あたりの生成時間は `--inter-token-latency`、同時に処理するリクエスト数の上限は `--max-num-seqs` で指定します。
+推論サーバには [llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) を 3 台並べました。llm-d-inference-sim は vLLM と同じ形式の API と Prometheus metrics を返す simulator で、GPU なしで動きます。
 
-各シナリオは `run.sh` で実行します。スクリプトが compose を起動し、終了時に止めます。
+各シナリオは前述した検証用レポジトリ内の `run.sh` で実行します。
 
 ```sh
 cd llm-d
@@ -150,7 +154,7 @@ EPP の起動引数です。`--pool-name` と `--pool-namespace` は本来 Infer
 
 公式の手順から変えたのは `--metrics-endpoint-auth=false` です。EPP の metrics endpoint は既定で認証が有効で、認証には Kubernetes の TokenReview API を使います。Kubernetes の外では TokenReview API が無いので認証を無効にし、host 側へは `127.0.0.1` にだけ公開しました。
 
-EPP の設定ファイルは公式の手順と同じです。以降、この設定を「公式の設定」と呼びます。
+EPP の設定ファイルは公式の手順と同じです。以降、この設定をこの記事では「公式の設定」と呼びます。
 
 ```yaml
 apiVersion: llm-d.ai/v1
