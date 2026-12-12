@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="ja" dir="auto">
+
+<head><meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+<meta name="robots" content="index, follow">
+<title>Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する | jedipunkz 🚀 のブログ</title>
+<meta name="keywords" content="">
+<meta name="description" content="同じ Go の agent loop を Temporal・Restate・DBOS の 3 つの durable execution エンジンで動かし、worker を kill -9 したときの再開位置、ツールの2重実行、人間の承認待ち状態を確かめました">
+<meta name="author" content="jedipunkz">
+<link rel="canonical" href="https://jedipunkz.rocks/post/durable-agent-loop/">
+<link crossorigin="anonymous" href="/assets/css/stylesheet.3b8db89cf9fe37b8cc9e50480172904ab500a0744bbd50c24951e74f41bad15a.css" integrity="sha256-O424nPn&#43;N7jMnlBIAXKQSrUAoHRLvVDCSVHnT0G60Vo=" rel="preload stylesheet" as="style">
+<link rel="icon" href="https://jedipunkz.rocks/favicon.ico">
+<link rel="icon" type="image/png" sizes="16x16" href="https://jedipunkz.rocks/favicon-16x16.png">
+<link rel="icon" type="image/png" sizes="32x32" href="https://jedipunkz.rocks/favicon-32x32.png">
+<link rel="apple-touch-icon" href="https://jedipunkz.rocks/apple-touch-icon.png">
+<link rel="mask-icon" href="https://jedipunkz.rocks/safari-pinned-tab.svg">
+<meta name="theme-color" content="#2e2e33">
+<meta name="msapplication-TileColor" content="#2e2e33">
+<link rel="alternate" hreflang="ja" href="https://jedipunkz.rocks/post/durable-agent-loop/">
+<noscript>
+    <style>
+        #theme-toggle,
+        .top-link {
+            display: none;
+        }
+
+    </style>
+    <style>
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --theme: rgb(29, 30, 32);
+                --entry: rgb(46, 46, 51);
+                --primary: rgb(218, 218, 219);
+                --secondary: rgb(155, 156, 157);
+                --tertiary: rgb(65, 66, 68);
+                --content: rgb(196, 196, 197);
+                --code-block-bg: rgb(46, 46, 51);
+                --code-bg: rgb(55, 56, 62);
+                --border: rgb(51, 51, 51);
+            }
+
+            .list {
+                background: var(--theme);
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-track {
+                background: 0 0;
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-thumb {
+                border-color: var(--theme);
+            }
+        }
+
+    </style>
+</noscript>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-2H91XCYVZ8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-2H91XCYVZ8');
+        }
+      </script><meta property="og:url" content="https://jedipunkz.rocks/post/durable-agent-loop/">
+  <meta property="og:site_name" content="jedipunkz 🚀 のブログ">
+  <meta property="og:title" content="Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する">
+  <meta property="og:description" content="同じ Go の agent loop を Temporal・Restate・DBOS の 3 つの durable execution エンジンで動かし、worker を kill -9 したときの再開位置、ツールの2重実行、人間の承認待ち状態を確かめました">
+  <meta property="og:locale" content="ja">
+  <meta property="og:type" content="article">
+    <meta property="article:section" content="post">
+    <meta property="article:published_time" content="2026-12-02T12:00:00+09:00">
+    <meta property="article:modified_time" content="2026-12-02T12:00:00+09:00">
+  <meta property="og:image" content="https://jedipunkz.rocks/images/social-card-base_hu_abe024735b783a25.jpg">
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://jedipunkz.rocks/images/social-card-base_hu_abe024735b783a25.jpg">
+<meta name="twitter:image:alt" content="Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する">
+<meta name="twitter:title" content="Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する">
+<meta name="twitter:description" content="同じ Go の agent loop を Temporal・Restate・DBOS の 3 つの durable execution エンジンで動かし、worker を kill -9 したときの再開位置、ツールの2重実行、人間の承認待ち状態を確かめました">
+  <meta name="twitter:site" content="@jedipunkz">
+  <meta name="twitter:creator" content="@jedipunkz">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する",
+  "name": "Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する",
+  "description": "同じ Go の agent loop を Temporal・Restate・DBOS の 3 つの durable execution エンジンで動かし、worker を kill -9 したときの再開位置、ツールの2重実行、人間の承認待ち状態を確かめました",
+  "keywords": [
+    
+  ],
+  "articleBody": "こんにちは。ジェダイパンくず🍞 です。\n前回の記事 Google ADK Go 2.x の Dynamic Workflow とその為のガードレール では、Claude Code のような自律的なワークフロー構築とそのループを安全に止める為のガードレール策について扱いました。その中で、ガードレールの状態はプロセスのメモリにあり、別のプロセスで再開するとトークン集計がゼロから始まる、と書きました。\n今回の話はそれに対する解決策を模索する内容でループの状態そのものを永続化する話です。\nDurable Execution 無しの世界だと課題があると認識していました。下記です。\n済んだモデル呼び出しをもう一度行うので、トークンをもう一度払う モデルの応答は毎回変わるので、やり直した loop が前回と同じ調査をたどるとは限らない サービスの再起動のような副作用のある tool を、もう一度実行してしまう 人間の承認を待っている間はプロセスを生かしておく必要があり、デプロイや障害でプロセスが落ちると待ちが消える そこで今回は、同じ Go の agent loop を Temporal Go SDK, Restate Go SDK: Durable steps,DBOS Transact Go の 3 つのエンジンで動かすサンプルコードを書いて worker を kill -9 で落とし、再起動後にどこから再開するか、LLM の呼び出しや副作用が再実行されるかを確かめています。\nTemporal Go SDK Restate Go SDK: Durable steps DBOS Transact Go 動作確認のために書いたコードは下記に置いてあります。\nhttps://github.com/jedipunkz/adk-playground/tree/main/durable-agent-loop\n検証したバージョンは次のとおりです。環境は WSL2 上の Linux で、各エンジンのサーバは Docker で動かしました。\n対象 バージョン Go 1.27.4 Temporal Go SDK v1.52.0、dev server は Temporal CLI 1.10.1 Restate Go SDK v1.2.0、Restate Server 1.7.14 DBOS DBOS Transact Go v1.10.0、PostgreSQL 17.6。SQLite でも確認 ADK Go v2.8.0。モデルのインターフェースだけ使用 3 つのエンジンの方式 動かす前にそれぞれのエンジンの方式をまとめてみました。\n3 つとも「workflow の関数を最初から実行し直し、記録済みの step は結果だけを返す」という点は同じです。違うのは、記録をどこに持ち、誰が再実行を始めるかです。\nTemporal は、workflow の実行を event history として Temporal Server に記録します。activity は外部とやり取りする step で、その開始と結果も event です。worker が落ちると、Temporal Server が activity のタイムアウトを検知して再試行させます。workflow は別の worker で history から replay されます。\nRestate では workflow の呼び出しを invocation と呼びます。Restate Server は invocation ごとに journal を持ちます。worker は普通の HTTP サービスで、Restate Server から呼ばれます。worker が落ちると、Restate Server は再試行として worker をもう一度呼び、journal を渡します。restate.Run で囲んだ処理のうち journal に結果があるものは、実行されずに結果だけが返ります。\nDBOS はサーバを持たず、ライブラリとしてアプリのプロセスに入ります。step の結果は PostgreSQL に書きます。worker のプロセスは起動時に、自分が担当していて PENDING のまま残っている workflow を探し、最初から実行し直します。\nどれも workflow の関数を実行し直すので、workflow のコードは同じ入力に対して同じ順で step を呼ぶ必要があります。時刻・乱数・環境変数を workflow のコードで直接読むと、再実行のときに前回と違う step を呼ぶことがあります。Temporal と Restate は replay のときに記録との食い違いを検出します。DBOS も、記録された step の名前と実行しようとした step の名前が違えば UnexpectedStep のエラーにします。\nサンプルの構成 agent loop はエンジンに依存しない 1 つの関数 agent.Run として書きました。各エンジンが実装するのは、次の Runtime インターフェースの 3 メソッドだけです。\ntype Runtime interface { RunID() string CallModel(turn int, history []*genai.Content) (ModelTurn, error) CallTool(call ToolCall) (ToolResult, error) WaitApproval(req ApprovalRequest) (Approval, error) } flowchart LR L[agent.Run\n共通の loop] --\u003e R{Runtime} R --\u003e T[Temporal\nactivity / signal + timer] R --\u003e S[Restate\nrestate.Run / durable promise] R --\u003e D[DBOS\nRunAsStep / Recv] T --\u003e TS[(Temporal Server)] S --\u003e RS[(Restate Server)] D --\u003e PG[(PostgreSQL)] モデルは ADK Go の model.LLM インターフェースで受け取ります。GOOGLE_API_KEY があれば Gemini、なければ台本どおりに動くスタブを使います。この記事の結果はすべてスタブで取りました。\nスタブは「checkout-api のエラー率が上がった」という障害を調べ、5 回のモデル呼び出しで調査を終えます。この記事では、モデル呼び出しの 1 回を 1 ターンと呼びます。\nターン モデルの応答 応答を受けて loop が実行するもの 1 メトリクスを見たい tool query_metrics 2 ログを見たい tool query_logs 3 直近のデプロイを見たい tool list_deploys 4 サービスを再起動したい 人間の承認を待ってから tool restart_service 5 原因と対処のまとめ なし。loop が終わる restart_service だけが副作用を持つ tool です。loop は実行の前に人間の承認を待ちます。承認されなかった場合やタイムアウトした場合は、その旨を tool の結果としてモデルに返します。\n3 つのエンジンでの書き方 モデル呼び出しを step にする部分を並べます。どれも「step の中でモデルを呼び、結果をエンジンに記録させる」だけです。\nTemporal は activity にします。activity は worker に登録した関数で、workflow からは名前で呼びます。\nfunc (r *runtime) CallModel(turn int, history []*genai.Content) (agent.ModelTurn, error) { var mt agent.ModelTurn err := workflow.ExecuteActivity(r.ctx, \"GenerateTurn\", r.runID, turn, history).Get(r.ctx, \u0026mt) return mt, err } Restate は restate.Run で。\nfunc (r *runtime) CallModel(turn int, history []*genai.Content) (agent.ModelTurn, error) { return restate.Run(r.ctx, func(rc restate.RunContext) (agent.ModelTurn, error) { return r.steps.Model(rc, r.runID, turn, history) }, restate.WithName(fmt.Sprintf(\"model-%d\", turn))) } DBOS は dbos.RunAsStep で。\nfunc (r *runtime) CallModel(turn int, history []*genai.Content) (agent.ModelTurn, error) { return dbos.RunAsStep(r.ctx, func(ctx context.Context) (agent.ModelTurn, error) { return r.steps.Model(ctx, r.runID, turn, history) }, dbos.WithStepName(fmt.Sprintf(\"model-%d\", turn)), dbos.WithStepMaxRetries(3)) } 承認待ちに使う仕組みは、エンジンごとに違います。\n承認の受け取り タイムアウト Temporal signal (workflow.GetSignalChannel) workflow.NewTimer と workflow.NewSelector で先に来た方を取る Restate durable promise (restate.Promise) を別の handler Approve で resolve する restate.After と restate.WaitFirst で先に来た方を取る DBOS dbos.Recv で topic approval のメッセージを受け取る dbos.Recv の引数 Restate の例です。\nfunc (r *runtime) WaitApproval(req agent.ApprovalRequest) (agent.Approval, error) { promise := restate.Promise[agent.Approval](r.ctx, promiseName) timeout := restate.After(r.ctx, r.approvalTimeout) first, err := restate.WaitFirst(r.ctx, promise, timeout) if err != nil { return agent.Approval{}, err } if first == timeout { return agent.Approval{TimedOut: true}, nil } return promise.Result() } タイムアウトの長さは、環境変数ではなく workflow の入力として渡しています。workflow のコードで環境変数を読むと、再実行したプロセスの環境変数が違っていたときに挙動が変わるためです。\n実際に実行されたものを数える ledger ledger は、このサンプルで独自に用意した実行記録のファイルです。\nモデル呼び出し・tool・サービスの再起動は、実行するたびに 1 行ずつ state/ledger.jsonl に追記します。追記するのはエンジンではなく、step の中で動くサンプルのコードです。そのため、エンジンが結果を記録する前に worker が落ちた step も、実行した時点で ledger に残ります。\nエンジン自身の記録とは別に ledger を用意したのは、再実行を 3 つのエンジンで同じ形で数えるためです。エンジンが記録するのは主に step の結果で、記録の形式もエンジンごとに違います。結果を記録する前に落ちた実行がどう残るかも、エンジンごとに違います。ledger なら、どのエンジンでも同じ step を何回実行したかが行数で分かります。\nシナリオの結果はこの ledger で示すので、読み方を先に書いておきます。ledger の 1 行が 1 回の実行です。\n行 意味 model turn 2 2 ターン目のモデル呼び出し tool query_logs (call-2) tool の実行。call-2 はモデルが付けた tool call の ID restart restart_service によるサービスの再起動 dedup idempotency key が使用済みだったため、再起動を省いた記録 各行の pid は、その行を実行した worker のプロセス ID です。worker を落として起動し直すと、pid が変わります。同じ step が 2 回実行されると、2 回目の行の末尾に \u003c- executed 2 times が付きます。\nまた落とす瞬間を揃えるために、CRASH_AT という環境変数を用意しました。指定した地点で worker が自分に SIGKILL を送ります。\nCRASH_AT 落ちる瞬間 model- モデルは応答し、トークンも消費したが、結果は未記録 tool- tool は実行したが、結果は未記録 after-restart サービスは再起動したが、結果は未記録 CLI は 3 エンジンで揃えています。\n./temporal worker # worker を起動する。kill するのはこれ ./temporal start -id temporal-1 # run を開始する ./temporal approve -id temporal-1 -by alice ./temporal result -id temporal-1 ./ledger -run temporal-1 # 実際に実行されたものを表示する 確かめたシナリオは次の 4 つです。\nシナリオ worker を落とす瞬間 確かめること 1 2 ターン目のモデル応答を受け取った直後 済んだモデル呼び出しや tool をもう一度実行するか 2 サービス再起動の承認を待っている間 承認待ちを失わずに、続きから再開できるか 3 サービスを再起動した直後 サービスの再起動を 2 回実行してしまうか 4 落とさない。承認しないまま放っておく 承認がタイムアウトしたとき、loop がどう終わるか シナリオ 1: モデルの応答直後に落とす モデルの応答を受け取った直後に worker が落ちたとき、どこからやり直すかを確かめます。最初からやり直すなら、済んだモデル呼び出しの分もトークンを払い直すことになります。\nworker を落とすのは、2 ターン目の応答を受け取った直後です。この時点の loop は次の状態です。\n1 ターン目のモデル呼び出しと、それを受けた query_metrics は終わっていて、エンジンに記録済み 2 ターン目のモデル呼び出しは応答を返したが、エンジンはまだその結果を記録していない 手順と、Temporal で取った ledger です。\nCRASH_AT=model-2 ./temporal worker ./temporal start -id temporal-1 # worker が SIGKILL で落ちたら、もう一度起動する ./temporal worker ./ledger -run temporal-1 run temporal-1 12:13:09.609 pid=83252 model turn 1 12:13:12.697 pid=83252 tool query_metrics (call-1) 12:13:12.784 pid=83252 model turn 2 12:13:19.806 pid=83295 model turn 2 \u003c- executed 2 times 12:13:27.902 pid=83295 tool query_logs (call-2) 12:13:27.995 pid=83295 model turn 3 12:13:31.084 pid=83295 tool list_deploys (call-3) 12:13:31.175 pid=83295 model turn 4 1 ターン目と query_metrics は 1 行ずつで、再実行されていません。2 ターン目のモデル呼び出しだけが 2 行あり、2 行目は pid 83295 の新しい worker が実行しています。新しい worker は、記録済みの 1 ターン目と query_metrics の結果をエンジンから受け取り、記録のない 2 ターン目から実行し直しました。そのあとは 3 ターン目、4 ターン目と普通に進んでいます。\nモデル呼び出しは 1 回分だけ余計に行われ、その分のトークンを払いました。Restate と DBOS でも、2 回実行されたのは 2 ターン目のモデル呼び出しだけでした。\n3 つのエンジンで違ったのは、kill から再開までの時間です。\nTemporal では、kill から約 5 秒後に 2 ターン目が再実行されました。activity に HeartbeatTimeout: 5 * time.Second を設定し、activity の実行中は 1 秒ごとに heartbeat を送っています。Temporal Server は、heartbeat が 5 秒届かないことで worker が止まったと判断しました。heartbeat がなければ、今回は 2 分に設定した StartToCloseTimeout が切れるまで再試行されません。 Restate では、worker の起動から数秒後に再開しました。Restate Server は invocation を指数バックオフで再試行しています。新しい worker を呼ぶのは、次の再試行のときです。 DBOS では、worker を起動した直後に再開しました。worker は起動時に PENDING の workflow を探して再実行するためです。worker を起動しない限り、workflow は再開しません。 シナリオ 2: 承認待ちの間に落とす 人間の承認を待っている間に worker が落ちたとき、承認待ちを失わずに続きから再開できるかを確かめます。承認には数時間かかることがあり、その間に worker がデプロイや障害で再起動することは普通に起こります。\n手順は次のとおりです。\nrun を開始する。loop は 4 ターン目で restart_service を提案し、承認待ちになる 承認待ちの間に、worker を kill -9 で落とす 承認を送る worker を起動し直す Restate ではこの順で行いました。Temporal と DBOS では 3 と 4 を入れ替え、worker を起動し直してから承認しました。Restate の ledger です。\nrun restate-4 12:24:06.124 pid=88159 model turn 1 12:24:06.831 pid=88159 tool query_metrics (call-1) 12:24:06.837 pid=88159 model turn 2 12:24:07.543 pid=88159 tool query_logs (call-2) 12:24:07.549 pid=88159 model turn 3 12:24:08.258 pid=88159 tool list_deploys (call-3) 12:24:08.264 pid=88159 model turn 4 12:24:17.081 pid=88280 restart restate-4/call-4 12:24:17.088 pid=88280 model turn 5 1〜4 ターン目と 3 つの tool は、落とす前の pid 88159 の worker が 1 回ずつ実行しています。起動し直した pid 88280 の worker は、届いていた承認に従って restart_service を実行し、5 ターン目で調査を終えました。\u003c- executed 2 times の行はありません。承認待ちに入る前の step はすべて記録済みで、承認もエンジンに届いて記録されていたためです。Temporal と DBOS でも、承認待ちに入る前の step が 2 回実行されることはありませんでした。\n3 つのエンジンで違ったのは、承認を待っている間に待機状態を持つ場所です。\nTemporal と Restate では、サーバが待機状態を持ちます。Restate では、待っている invocation は suspend され、worker のプロセスは要りません。worker が 1 台も動いていなくても、サーバのタイマーは進みます。 DBOS は、worker のプロセスが dbos.Recv で待ちます。タイムアウトの期限は DB に記録されるので、worker を再起動しても待つのは残りの時間だけです。ただし待っている間は、その workflow を担当する worker が動いている必要があります。DBOS には、待っている workflow を DB に退避する suspend mode もあります。Config のコメントによると、suspend mode は Transact Enterprise の機能です。 Restate で、worker が落ちている間に承認を送れるようにするには、承認の送り方を変える必要がありました。これは「気になった点」に書きます。\nシナリオ 3: 副作用の直後に落とす 副作用のある tool を実行した直後に worker が落ちたとき、同じ副作用を 2 回実行してしまうかを確かめます。このサンプルの副作用は、restart_service によるサービスの再起動です。\nworker を落とすのは、承認を受けて restart_service がサービスを再起動した直後です。サービスはもう再起動していますが、エンジンはまだ tool の結果を記録していません。シナリオ 1 のとおり、エンジンは記録のない step を再実行します。そのため、何も対策しなければ再起動がもう一度行われます。\nこれを防ぐために、restart_service には idempotency key を付けました。実際のデプロイ API が idempotency key を受け付けるのを真似たものです。同じ key で 2 回呼ばれたら、再起動せずに 1 回目の結果を返します。key は / です。run ID は workflow ID で、tool call ID は記録済みのモデル応答の一部です。どちらも再実行で変わらないので、再実行された step も同じ key を作ります。\nfunc IdempotencyKey(runID string, c ToolCall) string { return runID + \"/\" + c.ID } key を使った場合の Temporal の ledger の後半です。シナリオ 01 と同じ run の続きです。\n12:13:31.175 pid=83295 model turn 4 12:13:53.028 pid=83295 restart temporal-1/call-4 12:14:00.050 pid=83791 dedup temporal-1/call-4 12:14:05.157 pid=83791 model turn 5 model calls: 6, tool executions: 3, restarts: 1, deduplicated restarts: 1, repeated executions: 1, worker processes: 3 restart の行は 1 つだけです。worker が落ちたあと、pid 83791 の新しい worker が restart_service を再実行しました。しかし key が使用済みだったので再起動はせず、dedup を記録しました。\n次は IDEMPOTENCY=off で key を外し、同じことを Restate で行った ledger の後半です。\n12:20:31.690 pid=86799 restart restate-2/call-4 12:22:59.025 pid=87734 restart restate-2/call-4 \u003c- executed 2 times 12:22:59.031 pid=87734 model turn 5 model calls: 5, tool executions: 3, restarts: 2, deduplicated restarts: 0, repeated executions: 1, worker processes: 3 restart の行が 2 つあり、サービスは 2 回再起動されました。3 つのエンジンとも結果は同じです。durable execution は step の結果を記録しますが、外部の処理と記録を 1 つのトランザクションにはできません。副作用の二重実行を防ぐのは、呼ばれる側の API が idempotency key を受け付けるかどうかです。\nDBOS は step の結果を PostgreSQL に書くので、副作用も同じ PostgreSQL への書き込みであれば、step と同じトランザクションにできる可能性があります。今回のサンプルでは試していません。\nシナリオ 4: 承認がタイムアウトする 承認が来ないまま時間が過ぎたとき、loop がどう終わるかを確かめます。このシナリオでは worker を落としません。\nAPPROVAL_TIMEOUT=3s で run を開始し、承認せずに放っておきました。4 ターン目で restart_service が承認待ちになり、3 秒後にタイムアウトします。loop はタイムアウトをエラーにせず、approval timed out を restart_service の結果としてモデルに返します。5 ターン目のモデルはこれを読み、再起動の代わりに v1.42 の rollback を提案して終わりました。3 つのエンジンとも同じ結果です。DBOS で実行した run の結果です。\n{ \"run_id\": \"dbos-3\", \"turns\": 5, \"stop\": \"answered\", \"answer\": \"Cause: v1.42 (10:00) lowered DB_POOL_SIZE from 50 to 20; payments-db refuses connections and checkout-api errors at 18% since 10:07.\\nAction: the restart did not run (approval timed out), so roll back v1.42 instead.\", \"tokens\": 6000, \"actions\": [ \"restart_service checkout-api: approval timed out\" ] } answer の Action に rollback の提案が、actions にタイムアウトしたことが入っています。\nタイムアウトをエラーにせず tool の結果として返すのは、前回の記事のガードレールと同じ考え方です。モデルは理由を読んで次の手を選べます。\n運用面の比較 Temporal Restate DBOS 必要なインフラ Temporal Server と、その裏の DB Restate Server。単一バイナリ PostgreSQL。Go 版は SQLite も使える ライセンス Server・Go SDK とも MIT Server は BSL 1.1、Go SDK は MIT Go 版は MIT。suspend mode などは Transact Enterprise OpenTelemetry Go SDK に go.temporal.io/sdk/contrib/opentelemetry がある Server は --tracing-endpoint に OTLP で trace を送る。Go SDK は受けた W3C trace context を引き継ぐ Go 版 v1.10.0 の go.mod には OpenTelemetry の依存がない 気になった点 Restate で approve が返ってこなかった 最初は approve コマンドを、Restate の ingress に対する Request による同期呼び出しで書いていました。worker が落ちている間にこれを実行すると、コマンドが返ってきませんでした。\n承認を受け取る Approve は、promise を resolve するだけですが、それ自体が workflow の handler です。handler は worker の上で動くので、worker がいなければ実行されず、同期呼び出しは結果を待ち続けます。非同期に送る Send に変えると、Restate Server が呼び出しを保持し、worker が戻った時点で実行するようになりました。\nres, err := ingress.WorkflowSend[agent.Approval](c, serviceName, a.ID, \"Approve\").Send(ctx, a.Approval()) worker が長く落ちていると Restate の再開が遅れる 上の調査で worker を数分止めている間、Restate Server は invocation の再試行を続けていました。sys_invocation を見ると、再試行は 11 回目で、次の再試行は 40 秒後でした。\ncurl -s 127.0.0.1:9070/query -H 'content-type: application/json' -H 'accept: application/json' \\ -d '{\"query\":\"SELECT id, status, retry_count, next_retry_at FROM sys_invocation WHERE target_service_key = '\\''restate-2'\\''\"}' 再試行の間隔は延びていくので、worker を戻してもすぐには再開しません。デプロイで worker が数分いなくなる環境では、WithInvocationRetryPolicy で設定する再試行ポリシーを見直すことになります。今回は既定値のままで、調整は試していません。\nLLM の入出力を記録する容量 モデルの応答は、そのまま step の結果として記録しているので再開したときに同じ応答が必要です。\nTemporal はそれに加えて、activity の入力も event history に記録します。今回の GenerateTurn は会話の履歴を丸ごと入力に用いるので、ターンごとにそれまでの履歴全体が history に積まれまれてしまいます。合計の容量サイズは、ターン数のおおよそ 2 乗で増えます。Temporal Server の既定の上限は、1 つの payload が 2 MB、1 つの workflow の history が 50 MB です。history は 10 MB で警告が出ます。値は Temporal Server の common/dynamicconfig/constants.go で確認しました。\nRestate の restate.Run と DBOS の step は、closure の結果を記録します。closure が参照している会話の履歴は step の入力として記録されません。今回のサンプルでは、各エンジンの記録のサイズは測っていません。長い調査では、履歴を外部に置いて参照だけを step に渡す方法があります。これも今回は試していません。\nトークンの集計が実際より少なく出る シナリオ 1 の run は、report では 5 ターン 6,000 トークンでした。ledger を見ると、モデルは 6 回呼ばれています。スタブは 1 回 1,200 トークンなので、実際には 7,200 トークン分を消費しています。\nreport の集計は、記録済みの step の結果を足しているだけです。記録される前に落ちた呼び出しは、loop からは見えません。前回の記事のトークン予算も同じ作りなので、再実行される分は予算から漏れます。厳密に数えるなら、モデル API の利用量のように、step の外で記録される値を使う必要があります。\nまとめ 結果のサマリです。\n3 つとも、記録済みの step は再実行せず、記録前に落ちた step だけを再実行した そのため、記録前に落ちたモデル呼び出しはトークンをもう一度消費する 副作用のある tool は 3 つとも二重に実行されうる。防ぐのは idempotency key 承認待ちは、Temporal と Restate では Server が持ち、DBOS では worker のプロセスが持つ 再開までの時間は、Temporal は heartbeat timeout、Restate は Server の再試行間隔、DBOS は worker の起動で決まる 必要なインフラという面ではそれぞれ異なり、Temporal と Restate はサーバを動かし、DBOS は PostgreSQL だけで動きます 違いが出たのは、承認待ちの間に待機状態を持つ場所と、再開までの時間でした。\n",
+  "wordCount" : "1534",
+  "inLanguage": "ja",
+  "image": "https://jedipunkz.rocks/images/social-card-base_hu_abe024735b783a25.jpg",
+  "datePublished": "2026-12-02T12:00:00+09:00",
+  "dateModified": "2026-12-02T12:00:00+09:00",
+  "author":{
+    "@type": "Person",
+    "name": "jedipunkz"
+  },
+  "mainEntityOfPage": {
+    "@type": "WebPage",
+    "@id": "https://jedipunkz.rocks/post/durable-agent-loop/"
+  },
+  "publisher": {
+    "@type": "Person",
+    "name": "jedipunkz 🚀 のブログ",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://jedipunkz.rocks/jedipunkz.jpg"
+    }
+  }
+}
+</script>
+
+</head>
+
+<body class="" id="top">
+<script>
+    if (localStorage.getItem("pref-theme") === "dark") {
+        document.body.classList.add('dark');
+    } else if (localStorage.getItem("pref-theme") === "light") {
+        document.body.classList.remove('dark')
+    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.body.classList.add('dark');
+    }
+
+</script>
+
+<header class="header">
+    <nav class="nav">
+        <div class="logo">
+            <a href="https://jedipunkz.rocks/" accesskey="h" title="jedipunkz (Alt + H)">jedipunkz</a>
+            <div class="logo-switches">
+                <button id="theme-toggle" accesskey="t" title="(Alt + T)" aria-label="Toggle theme">
+                    <svg id="moon" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                    <svg id="sun" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="5"></circle>
+                        <line x1="12" y1="1" x2="12" y2="3"></line>
+                        <line x1="12" y1="21" x2="12" y2="23"></line>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                        <line x1="1" y1="12" x2="3" y2="12"></line>
+                        <line x1="21" y1="12" x2="23" y2="12"></line>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <ul id="menu">
+            <li>
+                <a href="https://jedipunkz.rocks/about" title="About Me">
+                    <span>About Me</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+</header>
+<main class="main">
+
+<article class="post-single">
+  <header class="post-header">
+    <div class="breadcrumbs"><a href="https://jedipunkz.rocks/">ホーム</a>&nbsp;»&nbsp;<a href="https://jedipunkz.rocks/post/">Posts</a></div>
+    <h1 class="post-title entry-hint-parent">
+      Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する
+    </h1>
+    <div class="post-description">
+      同じ Go の agent loop を Temporal・Restate・DBOS の 3 つの durable execution エンジンで動かし、worker を kill -9 したときの再開位置、ツールの2重実行、人間の承認待ち状態を確かめました
+    </div>
+    <div class="post-meta"><span title='2026-12-02 12:00:00 +0900 +0900'>2026-12-02</span>&nbsp;·&nbsp;8 分&nbsp;·&nbsp;jedipunkz
+
+</div>
+  </header> 
+  <div class="post-content"><p>こんにちは。<a href="https://x.com/jedipunkz">ジェダイパンくず🍞</a> です。</p>
+<p>前回の記事 <a href="/post/adk-go-dynamic-loop/">Google ADK Go 2.x の Dynamic Workflow とその為のガードレール</a> では、Claude Code のような自律的なワークフロー構築とそのループを安全に止める為のガードレール策について扱いました。その中で、ガードレールの状態はプロセスのメモリにあり、別のプロセスで再開するとトークン集計がゼロから始まる、と書きました。</p>
+<p>今回の話はそれに対する解決策を模索する内容でループの状態そのものを永続化する話です。</p>
+<p>Durable Execution 無しの世界だと課題があると認識していました。下記です。</p>
+<ul>
+<li>済んだモデル呼び出しをもう一度行うので、トークンをもう一度払う</li>
+<li>モデルの応答は毎回変わるので、やり直した loop が前回と同じ調査をたどるとは限らない</li>
+<li>サービスの再起動のような副作用のある tool を、もう一度実行してしまう</li>
+<li>人間の承認を待っている間はプロセスを生かしておく必要があり、デプロイや障害でプロセスが落ちると待ちが消える</li>
+</ul>
+<p>そこで今回は、同じ Go の agent loop を <a href="https://docs.temporal.io/develop/go">Temporal Go SDK</a>, <a href="https://docs.restate.dev/develop/go/durable-steps">Restate Go SDK: Durable steps</a>,<a href="https://github.com/dbos-inc/dbos-transact-golang">DBOS Transact Go</a> の 3 つのエンジンで動かすサンプルコードを書いて worker を <code>kill -9</code> で落とし、再起動後にどこから再開するか、LLM の呼び出しや副作用が再実行されるかを確かめています。</p>
+<ul>
+<li><a href="https://docs.temporal.io/develop/go">Temporal Go SDK</a></li>
+<li><a href="https://docs.restate.dev/develop/go/durable-steps">Restate Go SDK: Durable steps</a></li>
+<li><a href="https://github.com/dbos-inc/dbos-transact-golang">DBOS Transact Go</a></li>
+</ul>
+<p>動作確認のために書いたコードは下記に置いてあります。</p>
+<p><a href="https://github.com/jedipunkz/adk-playground/tree/main/durable-agent-loop">https://github.com/jedipunkz/adk-playground/tree/main/durable-agent-loop</a></p>
+<p>検証したバージョンは次のとおりです。環境は WSL2 上の Linux で、各エンジンのサーバは Docker で動かしました。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>対象</th>
+        <th>バージョン</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Go</td>
+        <td>1.27.4</td>
+      </tr>
+      <tr>
+        <td>Temporal</td>
+        <td>Go SDK v1.52.0、dev server は Temporal CLI 1.10.1</td>
+      </tr>
+      <tr>
+        <td>Restate</td>
+        <td>Go SDK v1.2.0、Restate Server 1.7.14</td>
+      </tr>
+      <tr>
+        <td>DBOS</td>
+        <td>DBOS Transact Go v1.10.0、PostgreSQL 17.6。SQLite でも確認</td>
+      </tr>
+      <tr>
+        <td>ADK Go</td>
+        <td>v2.8.0。モデルのインターフェースだけ使用</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<h2 id="3-つのエンジンの方式">3 つのエンジンの方式<a hidden class="anchor" aria-hidden="true" href="#3-つのエンジンの方式">#</a></h2>
+<p>動かす前にそれぞれのエンジンの方式をまとめてみました。</p>
+<p>3 つとも「workflow の関数を最初から実行し直し、記録済みの step は結果だけを返す」という点は同じです。違うのは、記録をどこに持ち、誰が再実行を始めるかです。</p>
+<p>Temporal は、workflow の実行を event history として Temporal Server に記録します。activity は外部とやり取りする step で、その開始と結果も event です。worker が落ちると、Temporal Server が activity のタイムアウトを検知して再試行させます。workflow は別の worker で history から replay されます。</p>
+<p>Restate では workflow の呼び出しを invocation と呼びます。Restate Server は invocation ごとに journal を持ちます。worker は普通の HTTP サービスで、Restate Server から呼ばれます。worker が落ちると、Restate Server は再試行として worker をもう一度呼び、journal を渡します。<code>restate.Run</code> で囲んだ処理のうち journal に結果があるものは、実行されずに結果だけが返ります。</p>
+<p>DBOS はサーバを持たず、ライブラリとしてアプリのプロセスに入ります。step の結果は PostgreSQL に書きます。worker のプロセスは起動時に、自分が担当していて PENDING のまま残っている workflow を探し、最初から実行し直します。</p>
+<p>どれも workflow の関数を実行し直すので、workflow のコードは同じ入力に対して同じ順で step を呼ぶ必要があります。時刻・乱数・環境変数を workflow のコードで直接読むと、再実行のときに前回と違う step を呼ぶことがあります。Temporal と Restate は replay のときに記録との食い違いを検出します。DBOS も、記録された step の名前と実行しようとした step の名前が違えば <code>UnexpectedStep</code> のエラーにします。</p>
+<h2 id="サンプルの構成">サンプルの構成<a hidden class="anchor" aria-hidden="true" href="#サンプルの構成">#</a></h2>
+<p>agent loop はエンジンに依存しない 1 つの関数 <code>agent.Run</code> として書きました。各エンジンが実装するのは、次の <code>Runtime</code> インターフェースの 3 メソッドだけです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">type</span><span class="w"> </span><span class="nx">Runtime</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nf">RunID</span><span class="p">()</span><span class="w"> </span><span class="kt">string</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nf">CallModel</span><span class="p">(</span><span class="nx">turn</span><span class="w"> </span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="w"> </span><span class="p">[]</span><span class="o">*</span><span class="nx">genai</span><span class="p">.</span><span class="nx">Content</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nf">CallTool</span><span class="p">(</span><span class="nx">call</span><span class="w"> </span><span class="nx">ToolCall</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">ToolResult</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nf">WaitApproval</span><span class="p">(</span><span class="nx">req</span><span class="w"> </span><span class="nx">ApprovalRequest</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">Approval</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><pre class="mermaid">
+  flowchart LR
+  L[agent.Run&lt;br/&gt;共通の loop] --&gt; R{Runtime}
+  R --&gt; T[Temporal&lt;br/&gt;activity / signal + timer]
+  R --&gt; S[Restate&lt;br/&gt;restate.Run / durable promise]
+  R --&gt; D[DBOS&lt;br/&gt;RunAsStep / Recv]
+  T --&gt; TS[(Temporal Server)]
+  S --&gt; RS[(Restate Server)]
+  D --&gt; PG[(PostgreSQL)]
+</pre>
+<p>モデルは ADK Go の <code>model.LLM</code> インターフェースで受け取ります。<code>GOOGLE_API_KEY</code> があれば Gemini、なければ台本どおりに動くスタブを使います。この記事の結果はすべてスタブで取りました。</p>
+<p>スタブは「checkout-api のエラー率が上がった」という障害を調べ、5 回のモデル呼び出しで調査を終えます。この記事では、モデル呼び出しの 1 回を 1 ターンと呼びます。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>ターン</th>
+        <th>モデルの応答</th>
+        <th>応答を受けて loop が実行するもの</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>メトリクスを見たい</td>
+        <td>tool <code>query_metrics</code></td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>ログを見たい</td>
+        <td>tool <code>query_logs</code></td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>直近のデプロイを見たい</td>
+        <td>tool <code>list_deploys</code></td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>サービスを再起動したい</td>
+        <td>人間の承認を待ってから tool <code>restart_service</code></td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>原因と対処のまとめ</td>
+        <td>なし。loop が終わる</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p><code>restart_service</code> だけが副作用を持つ tool です。loop は実行の前に人間の承認を待ちます。承認されなかった場合やタイムアウトした場合は、その旨を tool の結果としてモデルに返します。</p>
+<h3 id="3-つのエンジンでの書き方">3 つのエンジンでの書き方<a hidden class="anchor" aria-hidden="true" href="#3-つのエンジンでの書き方">#</a></h3>
+<p>モデル呼び出しを step にする部分を並べます。どれも「step の中でモデルを呼び、結果をエンジンに記録させる」だけです。</p>
+<p>Temporal は activity にします。activity は worker に登録した関数で、workflow からは名前で呼びます。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">func</span><span class="w"> </span><span class="p">(</span><span class="nx">r</span><span class="w"> </span><span class="o">*</span><span class="nx">runtime</span><span class="p">)</span><span class="w"> </span><span class="nf">CallModel</span><span class="p">(</span><span class="nx">turn</span><span class="w"> </span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="w"> </span><span class="p">[]</span><span class="o">*</span><span class="nx">genai</span><span class="p">.</span><span class="nx">Content</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="kd">var</span><span class="w"> </span><span class="nx">mt</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">workflow</span><span class="p">.</span><span class="nf">ExecuteActivity</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;GenerateTurn&#34;</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">runID</span><span class="p">,</span><span class="w"> </span><span class="nx">turn</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="p">).</span><span class="nf">Get</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="nx">mt</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">return</span><span class="w"> </span><span class="nx">mt</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>Restate は <code>restate.Run</code> で。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">func</span><span class="w"> </span><span class="p">(</span><span class="nx">r</span><span class="w"> </span><span class="o">*</span><span class="nx">runtime</span><span class="p">)</span><span class="w"> </span><span class="nf">CallModel</span><span class="p">(</span><span class="nx">turn</span><span class="w"> </span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="w"> </span><span class="p">[]</span><span class="o">*</span><span class="nx">genai</span><span class="p">.</span><span class="nx">Content</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">return</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nf">Run</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="kd">func</span><span class="p">(</span><span class="nx">rc</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nx">RunContext</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">		</span><span class="k">return</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">steps</span><span class="p">.</span><span class="nf">Model</span><span class="p">(</span><span class="nx">rc</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">runID</span><span class="p">,</span><span class="w"> </span><span class="nx">turn</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="p">},</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nf">WithName</span><span class="p">(</span><span class="nx">fmt</span><span class="p">.</span><span class="nf">Sprintf</span><span class="p">(</span><span class="s">&#34;model-%d&#34;</span><span class="p">,</span><span class="w"> </span><span class="nx">turn</span><span class="p">)))</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>DBOS は <code>dbos.RunAsStep</code> で。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">func</span><span class="w"> </span><span class="p">(</span><span class="nx">r</span><span class="w"> </span><span class="o">*</span><span class="nx">runtime</span><span class="p">)</span><span class="w"> </span><span class="nf">CallModel</span><span class="p">(</span><span class="nx">turn</span><span class="w"> </span><span class="kt">int</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="w"> </span><span class="p">[]</span><span class="o">*</span><span class="nx">genai</span><span class="p">.</span><span class="nx">Content</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">return</span><span class="w"> </span><span class="nx">dbos</span><span class="p">.</span><span class="nf">RunAsStep</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="kd">func</span><span class="p">(</span><span class="nx">ctx</span><span class="w"> </span><span class="nx">context</span><span class="p">.</span><span class="nx">Context</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">ModelTurn</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">		</span><span class="k">return</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">steps</span><span class="p">.</span><span class="nf">Model</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">runID</span><span class="p">,</span><span class="w"> </span><span class="nx">turn</span><span class="p">,</span><span class="w"> </span><span class="nx">history</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="p">},</span><span class="w"> </span><span class="nx">dbos</span><span class="p">.</span><span class="nf">WithStepName</span><span class="p">(</span><span class="nx">fmt</span><span class="p">.</span><span class="nf">Sprintf</span><span class="p">(</span><span class="s">&#34;model-%d&#34;</span><span class="p">,</span><span class="w"> </span><span class="nx">turn</span><span class="p">)),</span><span class="w"> </span><span class="nx">dbos</span><span class="p">.</span><span class="nf">WithStepMaxRetries</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>承認待ちに使う仕組みは、エンジンごとに違います。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th></th>
+        <th>承認の受け取り</th>
+        <th>タイムアウト</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Temporal</td>
+        <td>signal (<code>workflow.GetSignalChannel</code>)</td>
+        <td><code>workflow.NewTimer</code> と <code>workflow.NewSelector</code> で先に来た方を取る</td>
+      </tr>
+      <tr>
+        <td>Restate</td>
+        <td>durable promise (<code>restate.Promise</code>) を別の handler <code>Approve</code> で resolve する</td>
+        <td><code>restate.After</code> と <code>restate.WaitFirst</code> で先に来た方を取る</td>
+      </tr>
+      <tr>
+        <td>DBOS</td>
+        <td><code>dbos.Recv</code> で topic <code>approval</code> のメッセージを受け取る</td>
+        <td><code>dbos.Recv</code> の引数</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>Restate の例です。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">func</span><span class="w"> </span><span class="p">(</span><span class="nx">r</span><span class="w"> </span><span class="o">*</span><span class="nx">runtime</span><span class="p">)</span><span class="w"> </span><span class="nf">WaitApproval</span><span class="p">(</span><span class="nx">req</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">ApprovalRequest</span><span class="p">)</span><span class="w"> </span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">Approval</span><span class="p">,</span><span class="w"> </span><span class="kt">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nx">promise</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nx">Promise</span><span class="p">[</span><span class="nx">agent</span><span class="p">.</span><span class="nx">Approval</span><span class="p">](</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">promiseName</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nx">timeout</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nf">After</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">approvalTimeout</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="nx">first</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">restate</span><span class="p">.</span><span class="nf">WaitFirst</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">promise</span><span class="p">,</span><span class="w"> </span><span class="nx">timeout</span><span class="p">)</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">		</span><span class="k">return</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">Approval</span><span class="p">{},</span><span class="w"> </span><span class="nx">err</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">if</span><span class="w"> </span><span class="nx">first</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="nx">timeout</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">		</span><span class="k">return</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">Approval</span><span class="p">{</span><span class="nx">TimedOut</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">},</span><span class="w"> </span><span class="kc">nil</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">	</span><span class="k">return</span><span class="w"> </span><span class="nx">promise</span><span class="p">.</span><span class="nf">Result</span><span class="p">()</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>タイムアウトの長さは、環境変数ではなく workflow の入力として渡しています。workflow のコードで環境変数を読むと、再実行したプロセスの環境変数が違っていたときに挙動が変わるためです。</p>
+<h3 id="実際に実行されたものを数える-ledger">実際に実行されたものを数える ledger<a hidden class="anchor" aria-hidden="true" href="#実際に実行されたものを数える-ledger">#</a></h3>
+<p>ledger は、このサンプルで独自に用意した実行記録のファイルです。</p>
+<p>モデル呼び出し・tool・サービスの再起動は、実行するたびに 1 行ずつ <code>state/ledger.jsonl</code> に追記します。追記するのはエンジンではなく、step の中で動くサンプルのコードです。そのため、エンジンが結果を記録する前に worker が落ちた step も、実行した時点で ledger に残ります。</p>
+<p>エンジン自身の記録とは別に ledger を用意したのは、再実行を 3 つのエンジンで同じ形で数えるためです。エンジンが記録するのは主に step の結果で、記録の形式もエンジンごとに違います。結果を記録する前に落ちた実行がどう残るかも、エンジンごとに違います。ledger なら、どのエンジンでも同じ step を何回実行したかが行数で分かります。</p>
+<p>シナリオの結果はこの ledger で示すので、読み方を先に書いておきます。ledger の 1 行が 1 回の実行です。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>行</th>
+        <th>意味</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>model turn 2</code></td>
+        <td>2 ターン目のモデル呼び出し</td>
+      </tr>
+      <tr>
+        <td><code>tool query_logs (call-2)</code></td>
+        <td>tool の実行。<code>call-2</code> はモデルが付けた tool call の ID</td>
+      </tr>
+      <tr>
+        <td><code>restart &lt;key&gt;</code></td>
+        <td><code>restart_service</code> によるサービスの再起動</td>
+      </tr>
+      <tr>
+        <td><code>dedup &lt;key&gt;</code></td>
+        <td>idempotency key が使用済みだったため、再起動を省いた記録</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>各行の <code>pid</code> は、その行を実行した worker のプロセス ID です。worker を落として起動し直すと、pid が変わります。同じ step が 2 回実行されると、2 回目の行の末尾に <code>&lt;- executed 2 times</code> が付きます。</p>
+<p>また落とす瞬間を揃えるために、<code>CRASH_AT</code> という環境変数を用意しました。指定した地点で worker が自分に SIGKILL を送ります。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th><code>CRASH_AT</code></th>
+        <th>落ちる瞬間</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>model-&lt;turn&gt;</code></td>
+        <td>モデルは応答し、トークンも消費したが、結果は未記録</td>
+      </tr>
+      <tr>
+        <td><code>tool-&lt;name&gt;</code></td>
+        <td>tool は実行したが、結果は未記録</td>
+      </tr>
+      <tr>
+        <td><code>after-restart</code></td>
+        <td>サービスは再起動したが、結果は未記録</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>CLI は 3 エンジンで揃えています。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">./temporal worker               <span class="c1"># worker を起動する。kill するのはこれ</span>
+</span></span><span class="line"><span class="cl">./temporal start -id temporal-1 <span class="c1"># run を開始する</span>
+</span></span><span class="line"><span class="cl">./temporal approve -id temporal-1 -by alice
+</span></span><span class="line"><span class="cl">./temporal result -id temporal-1
+</span></span><span class="line"><span class="cl">./ledger -run temporal-1        <span class="c1"># 実際に実行されたものを表示する</span>
+</span></span></code></pre></div><p>確かめたシナリオは次の 4 つです。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>シナリオ</th>
+        <th>worker を落とす瞬間</th>
+        <th>確かめること</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>2 ターン目のモデル応答を受け取った直後</td>
+        <td>済んだモデル呼び出しや tool をもう一度実行するか</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>サービス再起動の承認を待っている間</td>
+        <td>承認待ちを失わずに、続きから再開できるか</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>サービスを再起動した直後</td>
+        <td>サービスの再起動を 2 回実行してしまうか</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>落とさない。承認しないまま放っておく</td>
+        <td>承認がタイムアウトしたとき、loop がどう終わるか</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<h2 id="シナリオ-1-モデルの応答直後に落とす">シナリオ 1: モデルの応答直後に落とす<a hidden class="anchor" aria-hidden="true" href="#シナリオ-1-モデルの応答直後に落とす">#</a></h2>
+<p>モデルの応答を受け取った直後に worker が落ちたとき、どこからやり直すかを確かめます。最初からやり直すなら、済んだモデル呼び出しの分もトークンを払い直すことになります。</p>
+<p>worker を落とすのは、2 ターン目の応答を受け取った直後です。この時点の loop は次の状態です。</p>
+<ul>
+<li>1 ターン目のモデル呼び出しと、それを受けた <code>query_metrics</code> は終わっていて、エンジンに記録済み</li>
+<li>2 ターン目のモデル呼び出しは応答を返したが、エンジンはまだその結果を記録していない</li>
+</ul>
+<p>手順と、Temporal で取った ledger です。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl"><span class="nv">CRASH_AT</span><span class="o">=</span>model-2 ./temporal worker
+</span></span><span class="line"><span class="cl">./temporal start -id temporal-1
+</span></span><span class="line"><span class="cl"><span class="c1"># worker が SIGKILL で落ちたら、もう一度起動する</span>
+</span></span><span class="line"><span class="cl">./temporal worker
+</span></span><span class="line"><span class="cl">./ledger -run temporal-1
+</span></span></code></pre></div><pre tabindex="0"><code>run temporal-1
+  12:13:09.609 pid=83252   model turn 1
+  12:13:12.697 pid=83252   tool query_metrics (call-1)
+  12:13:12.784 pid=83252   model turn 2
+  12:13:19.806 pid=83295   model turn 2  &lt;- executed 2 times
+  12:13:27.902 pid=83295   tool query_logs (call-2)
+  12:13:27.995 pid=83295   model turn 3
+  12:13:31.084 pid=83295   tool list_deploys (call-3)
+  12:13:31.175 pid=83295   model turn 4
+</code></pre><p>1 ターン目と <code>query_metrics</code> は 1 行ずつで、再実行されていません。2 ターン目のモデル呼び出しだけが 2 行あり、2 行目は pid 83295 の新しい worker が実行しています。新しい worker は、記録済みの 1 ターン目と <code>query_metrics</code> の結果をエンジンから受け取り、記録のない 2 ターン目から実行し直しました。そのあとは 3 ターン目、4 ターン目と普通に進んでいます。</p>
+<p>モデル呼び出しは 1 回分だけ余計に行われ、その分のトークンを払いました。Restate と DBOS でも、2 回実行されたのは 2 ターン目のモデル呼び出しだけでした。</p>
+<p>3 つのエンジンで違ったのは、kill から再開までの時間です。</p>
+<ul>
+<li>Temporal では、kill から約 5 秒後に 2 ターン目が再実行されました。activity に <code>HeartbeatTimeout: 5 * time.Second</code> を設定し、activity の実行中は 1 秒ごとに heartbeat を送っています。Temporal Server は、heartbeat が 5 秒届かないことで worker が止まったと判断しました。heartbeat がなければ、今回は 2 分に設定した <code>StartToCloseTimeout</code> が切れるまで再試行されません。</li>
+<li>Restate では、worker の起動から数秒後に再開しました。Restate Server は invocation を指数バックオフで再試行しています。新しい worker を呼ぶのは、次の再試行のときです。</li>
+<li>DBOS では、worker を起動した直後に再開しました。worker は起動時に PENDING の workflow を探して再実行するためです。worker を起動しない限り、workflow は再開しません。</li>
+</ul>
+<h2 id="シナリオ-2-承認待ちの間に落とす">シナリオ 2: 承認待ちの間に落とす<a hidden class="anchor" aria-hidden="true" href="#シナリオ-2-承認待ちの間に落とす">#</a></h2>
+<p>人間の承認を待っている間に worker が落ちたとき、承認待ちを失わずに続きから再開できるかを確かめます。承認には数時間かかることがあり、その間に worker がデプロイや障害で再起動することは普通に起こります。</p>
+<p>手順は次のとおりです。</p>
+<ol>
+<li>run を開始する。loop は 4 ターン目で <code>restart_service</code> を提案し、承認待ちになる</li>
+<li>承認待ちの間に、worker を <code>kill -9</code> で落とす</li>
+<li>承認を送る</li>
+<li>worker を起動し直す</li>
+</ol>
+<p>Restate ではこの順で行いました。Temporal と DBOS では 3 と 4 を入れ替え、worker を起動し直してから承認しました。Restate の ledger です。</p>
+<pre tabindex="0"><code>run restate-4
+  12:24:06.124 pid=88159   model turn 1
+  12:24:06.831 pid=88159   tool query_metrics (call-1)
+  12:24:06.837 pid=88159   model turn 2
+  12:24:07.543 pid=88159   tool query_logs (call-2)
+  12:24:07.549 pid=88159   model turn 3
+  12:24:08.258 pid=88159   tool list_deploys (call-3)
+  12:24:08.264 pid=88159   model turn 4
+  12:24:17.081 pid=88280   restart restate-4/call-4
+  12:24:17.088 pid=88280   model turn 5
+</code></pre><p>1〜4 ターン目と 3 つの tool は、落とす前の pid 88159 の worker が 1 回ずつ実行しています。起動し直した pid 88280 の worker は、届いていた承認に従って <code>restart_service</code> を実行し、5 ターン目で調査を終えました。<code>&lt;- executed 2 times</code> の行はありません。承認待ちに入る前の step はすべて記録済みで、承認もエンジンに届いて記録されていたためです。Temporal と DBOS でも、承認待ちに入る前の step が 2 回実行されることはありませんでした。</p>
+<p>3 つのエンジンで違ったのは、承認を待っている間に待機状態を持つ場所です。</p>
+<ul>
+<li>Temporal と Restate では、サーバが待機状態を持ちます。Restate では、待っている invocation は suspend され、worker のプロセスは要りません。worker が 1 台も動いていなくても、サーバのタイマーは進みます。</li>
+<li>DBOS は、worker のプロセスが <code>dbos.Recv</code> で待ちます。タイムアウトの期限は DB に記録されるので、worker を再起動しても待つのは残りの時間だけです。ただし待っている間は、その workflow を担当する worker が動いている必要があります。DBOS には、待っている workflow を DB に退避する suspend mode もあります。<code>Config</code> のコメントによると、suspend mode は Transact Enterprise の機能です。</li>
+</ul>
+<p>Restate で、worker が落ちている間に承認を送れるようにするには、承認の送り方を変える必要がありました。これは「気になった点」に書きます。</p>
+<h2 id="シナリオ-3-副作用の直後に落とす">シナリオ 3: 副作用の直後に落とす<a hidden class="anchor" aria-hidden="true" href="#シナリオ-3-副作用の直後に落とす">#</a></h2>
+<p>副作用のある tool を実行した直後に worker が落ちたとき、同じ副作用を 2 回実行してしまうかを確かめます。このサンプルの副作用は、<code>restart_service</code> によるサービスの再起動です。</p>
+<p>worker を落とすのは、承認を受けて <code>restart_service</code> がサービスを再起動した直後です。サービスはもう再起動していますが、エンジンはまだ tool の結果を記録していません。シナリオ 1 のとおり、エンジンは記録のない step を再実行します。そのため、何も対策しなければ再起動がもう一度行われます。</p>
+<p>これを防ぐために、<code>restart_service</code> には idempotency key を付けました。実際のデプロイ API が idempotency key を受け付けるのを真似たものです。同じ key で 2 回呼ばれたら、再起動せずに 1 回目の結果を返します。key は <code>&lt;run ID&gt;/&lt;tool call ID&gt;</code> です。run ID は workflow ID で、tool call ID は記録済みのモデル応答の一部です。どちらも再実行で変わらないので、再実行された step も同じ key を作ります。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="kd">func</span><span class="w"> </span><span class="nf">IdempotencyKey</span><span class="p">(</span><span class="nx">runID</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">c</span><span class="w"> </span><span class="nx">ToolCall</span><span class="p">)</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="nx">runID</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">&#34;/&#34;</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nx">c</span><span class="p">.</span><span class="nx">ID</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>key を使った場合の Temporal の ledger の後半です。シナリオ 01 と同じ run の続きです。</p>
+<pre tabindex="0"><code>  12:13:31.175 pid=83295   model turn 4
+  12:13:53.028 pid=83295   restart temporal-1/call-4
+  12:14:00.050 pid=83791   dedup temporal-1/call-4
+  12:14:05.157 pid=83791   model turn 5
+model calls: 6, tool executions: 3, restarts: 1, deduplicated restarts: 1, repeated executions: 1, worker processes: 3
+</code></pre><p><code>restart</code> の行は 1 つだけです。worker が落ちたあと、pid 83791 の新しい worker が <code>restart_service</code> を再実行しました。しかし key が使用済みだったので再起動はせず、<code>dedup</code> を記録しました。</p>
+<p>次は <code>IDEMPOTENCY=off</code> で key を外し、同じことを Restate で行った ledger の後半です。</p>
+<pre tabindex="0"><code>  12:20:31.690 pid=86799   restart restate-2/call-4
+  12:22:59.025 pid=87734   restart restate-2/call-4  &lt;- executed 2 times
+  12:22:59.031 pid=87734   model turn 5
+model calls: 5, tool executions: 3, restarts: 2, deduplicated restarts: 0, repeated executions: 1, worker processes: 3
+</code></pre><p><code>restart</code> の行が 2 つあり、サービスは 2 回再起動されました。3 つのエンジンとも結果は同じです。durable execution は step の結果を記録しますが、外部の処理と記録を 1 つのトランザクションにはできません。副作用の二重実行を防ぐのは、呼ばれる側の API が idempotency key を受け付けるかどうかです。</p>
+<p>DBOS は step の結果を PostgreSQL に書くので、副作用も同じ PostgreSQL への書き込みであれば、step と同じトランザクションにできる可能性があります。今回のサンプルでは試していません。</p>
+<h2 id="シナリオ-4-承認がタイムアウトする">シナリオ 4: 承認がタイムアウトする<a hidden class="anchor" aria-hidden="true" href="#シナリオ-4-承認がタイムアウトする">#</a></h2>
+<p>承認が来ないまま時間が過ぎたとき、loop がどう終わるかを確かめます。このシナリオでは worker を落としません。</p>
+<p><code>APPROVAL_TIMEOUT=3s</code> で run を開始し、承認せずに放っておきました。4 ターン目で <code>restart_service</code> が承認待ちになり、3 秒後にタイムアウトします。loop はタイムアウトをエラーにせず、<code>approval timed out</code> を <code>restart_service</code> の結果としてモデルに返します。5 ターン目のモデルはこれを読み、再起動の代わりに v1.42 の rollback を提案して終わりました。3 つのエンジンとも同じ結果です。DBOS で実行した run の結果です。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;run_id&#34;</span><span class="p">:</span> <span class="s2">&#34;dbos-3&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;turns&#34;</span><span class="p">:</span> <span class="mi">5</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;stop&#34;</span><span class="p">:</span> <span class="s2">&#34;answered&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;answer&#34;</span><span class="p">:</span> <span class="s2">&#34;Cause: v1.42 (10:00) lowered DB_POOL_SIZE from 50 to 20; payments-db refuses connections and checkout-api errors at 18% since 10:07.\nAction: the restart did not run (approval timed out), so roll back v1.42 instead.&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;tokens&#34;</span><span class="p">:</span> <span class="mi">6000</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&#34;actions&#34;</span><span class="p">:</span> <span class="p">[</span>
+</span></span><span class="line"><span class="cl">    <span class="s2">&#34;restart_service checkout-api: approval timed out&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><code>answer</code> の <code>Action</code> に rollback の提案が、<code>actions</code> にタイムアウトしたことが入っています。</p>
+<p>タイムアウトをエラーにせず tool の結果として返すのは、前回の記事のガードレールと同じ考え方です。モデルは理由を読んで次の手を選べます。</p>
+<h2 id="運用面の比較">運用面の比較<a hidden class="anchor" aria-hidden="true" href="#運用面の比較">#</a></h2>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th></th>
+        <th>Temporal</th>
+        <th>Restate</th>
+        <th>DBOS</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>必要なインフラ</td>
+        <td>Temporal Server と、その裏の DB</td>
+        <td>Restate Server。単一バイナリ</td>
+        <td>PostgreSQL。Go 版は SQLite も使える</td>
+      </tr>
+      <tr>
+        <td>ライセンス</td>
+        <td>Server・Go SDK とも MIT</td>
+        <td>Server は BSL 1.1、Go SDK は MIT</td>
+        <td>Go 版は MIT。suspend mode などは Transact Enterprise</td>
+      </tr>
+      <tr>
+        <td>OpenTelemetry</td>
+        <td>Go SDK に <code>go.temporal.io/sdk/contrib/opentelemetry</code> がある</td>
+        <td>Server は <code>--tracing-endpoint</code> に OTLP で trace を送る。Go SDK は受けた W3C trace context を引き継ぐ</td>
+        <td>Go 版 v1.10.0 の go.mod には OpenTelemetry の依存がない</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<h2 id="気になった点">気になった点<a hidden class="anchor" aria-hidden="true" href="#気になった点">#</a></h2>
+<h3 id="restate-で-approve-が返ってこなかった">Restate で approve が返ってこなかった<a hidden class="anchor" aria-hidden="true" href="#restate-で-approve-が返ってこなかった">#</a></h3>
+<p>最初は <code>approve</code> コマンドを、Restate の ingress に対する <code>Request</code> による同期呼び出しで書いていました。worker が落ちている間にこれを実行すると、コマンドが返ってきませんでした。</p>
+<p>承認を受け取る <code>Approve</code> は、promise を resolve するだけですが、それ自体が workflow の handler です。handler は worker の上で動くので、worker がいなければ実行されず、同期呼び出しは結果を待ち続けます。非同期に送る <code>Send</code> に変えると、Restate Server が呼び出しを保持し、worker が戻った時点で実行するようになりました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-go" data-lang="go"><span class="line"><span class="cl"><span class="nx">res</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">ingress</span><span class="p">.</span><span class="nx">WorkflowSend</span><span class="p">[</span><span class="nx">agent</span><span class="p">.</span><span class="nx">Approval</span><span class="p">](</span><span class="nx">c</span><span class="p">,</span><span class="w"> </span><span class="nx">serviceName</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="nx">ID</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;Approve&#34;</span><span class="p">).</span><span class="nf">Send</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="nf">Approval</span><span class="p">())</span><span class="w">
+</span></span></span></code></pre></div><h3 id="worker-が長く落ちていると-restate-の再開が遅れる">worker が長く落ちていると Restate の再開が遅れる<a hidden class="anchor" aria-hidden="true" href="#worker-が長く落ちていると-restate-の再開が遅れる">#</a></h3>
+<p>上の調査で worker を数分止めている間、Restate Server は invocation の再試行を続けていました。<code>sys_invocation</code> を見ると、再試行は 11 回目で、次の再試行は 40 秒後でした。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">curl -s 127.0.0.1:9070/query -H <span class="s1">&#39;content-type: application/json&#39;</span> -H <span class="s1">&#39;accept: application/json&#39;</span> <span class="se">\
+</span></span></span><span class="line"><span class="cl">  -d <span class="s1">&#39;{&#34;query&#34;:&#34;SELECT id, status, retry_count, next_retry_at FROM sys_invocation WHERE target_service_key = &#39;</span><span class="se">\&#39;</span><span class="s1">&#39;restate-2&#39;</span><span class="se">\&#39;</span><span class="s1">&#39;&#34;}&#39;</span>
+</span></span></code></pre></div><p>再試行の間隔は延びていくので、worker を戻してもすぐには再開しません。デプロイで worker が数分いなくなる環境では、<code>WithInvocationRetryPolicy</code> で設定する再試行ポリシーを見直すことになります。今回は既定値のままで、調整は試していません。</p>
+<h3 id="llm-の入出力を記録する容量">LLM の入出力を記録する容量<a hidden class="anchor" aria-hidden="true" href="#llm-の入出力を記録する容量">#</a></h3>
+<p>モデルの応答は、そのまま step の結果として記録しているので再開したときに同じ応答が必要です。</p>
+<p>Temporal はそれに加えて、activity の入力も event history に記録します。今回の <code>GenerateTurn</code> は会話の履歴を丸ごと入力に用いるので、ターンごとにそれまでの履歴全体が history に積まれまれてしまいます。合計の容量サイズは、ターン数のおおよそ 2 乗で増えます。Temporal Server の既定の上限は、1 つの payload が 2 MB、1 つの workflow の history が 50 MB です。history は 10 MB で警告が出ます。値は Temporal Server の <code>common/dynamicconfig/constants.go</code> で確認しました。</p>
+<p>Restate の <code>restate.Run</code> と DBOS の step は、closure の結果を記録します。closure が参照している会話の履歴は step の入力として記録されません。今回のサンプルでは、各エンジンの記録のサイズは測っていません。長い調査では、履歴を外部に置いて参照だけを step に渡す方法があります。これも今回は試していません。</p>
+<h3 id="トークンの集計が実際より少なく出る">トークンの集計が実際より少なく出る<a hidden class="anchor" aria-hidden="true" href="#トークンの集計が実際より少なく出る">#</a></h3>
+<p>シナリオ 1 の run は、report では 5 ターン 6,000 トークンでした。ledger を見ると、モデルは 6 回呼ばれています。スタブは 1 回 1,200 トークンなので、実際には 7,200 トークン分を消費しています。</p>
+<p>report の集計は、記録済みの step の結果を足しているだけです。記録される前に落ちた呼び出しは、loop からは見えません。前回の記事のトークン予算も同じ作りなので、再実行される分は予算から漏れます。厳密に数えるなら、モデル API の利用量のように、step の外で記録される値を使う必要があります。</p>
+<h2 id="まとめ">まとめ<a hidden class="anchor" aria-hidden="true" href="#まとめ">#</a></h2>
+<p>結果のサマリです。</p>
+<ul>
+<li>3 つとも、記録済みの step は再実行せず、記録前に落ちた step だけを再実行した</li>
+<li>そのため、記録前に落ちたモデル呼び出しはトークンをもう一度消費する</li>
+<li>副作用のある tool は 3 つとも二重に実行されうる。防ぐのは idempotency key</li>
+<li>承認待ちは、Temporal と Restate では Server が持ち、DBOS では worker のプロセスが持つ</li>
+<li>再開までの時間は、Temporal は heartbeat timeout、Restate は Server の再試行間隔、DBOS は worker の起動で決まる</li>
+<li>必要なインフラという面ではそれぞれ異なり、Temporal と Restate はサーバを動かし、DBOS は PostgreSQL だけで動きます</li>
+</ul>
+<p>違いが出たのは、承認待ちの間に待機状態を持つ場所と、再開までの時間でした。</p>
+
+
+  </div>
+
+  <footer class="post-footer">
+    <ul class="post-tags">
+    </ul>
+<nav class="paginav">
+  <a class="prev" href="https://jedipunkz.rocks/post/comlink/">
+    <span class="title">« 前へ</span>
+    <br>
+    <span>Kotlin 製 Android ターミナルアプリとセッションを維持し続ける Rust 製サーバの開発</span>
+  </a>
+  <a class="next" href="https://jedipunkz.rocks/post/ontology-driven-observability-playground/">
+    <span class="title">次へ »</span>
+    <br>
+    <span>TypeDB でオントロジを定義した運用知識グラフを作成&amp;エージェントに読み書きさせてみた</span>
+  </a>
+</nav>
+
+
+<ul class="share-buttons">
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on x"
+            href="https://x.com/intent/tweet/?text=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f&amp;hashtags=">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M512 62.554 L 512 449.446 C 512 483.97 483.97 512 449.446 512 L 62.554 512 C 28.03 512 0 483.97 0 449.446 L 0 62.554 C 0 28.03 28.029 0 62.554 0 L 449.446 0 C 483.971 0 512 28.03 512 62.554 Z M 269.951 190.75 L 182.567 75.216 L 56 75.216 L 207.216 272.95 L 63.9 436.783 L 125.266 436.783 L 235.9 310.383 L 332.567 436.783 L 456 436.783 L 298.367 228.367 L 432.367 75.216 L 371.033 75.216 Z M 127.633 110 L 164.101 110 L 383.481 400.065 L 349.5 400.065 Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on linkedin"
+            href="https://www.linkedin.com/shareArticle?mini=true&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f&amp;title=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;summary=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;source=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-288.985,423.278l0,-225.717l-75.04,0l0,225.717l75.04,0Zm270.539,0l0,-129.439c0,-69.333 -37.018,-101.586 -86.381,-101.586c-39.804,0 -57.634,21.891 -67.617,37.266l0,-31.958l-75.021,0c0.995,21.181 0,225.717 0,225.717l75.02,0l0,-126.056c0,-6.748 0.486,-13.492 2.474,-18.315c5.414,-13.475 17.767,-27.434 38.494,-27.434c27.135,0 38.007,20.707 38.007,51.037l0,120.768l75.024,0Zm-307.552,-334.556c-25.674,0 -42.448,16.879 -42.448,39.002c0,21.658 16.264,39.002 41.455,39.002l0.484,0c26.165,0 42.452,-17.344 42.452,-39.002c-0.485,-22.092 -16.241,-38.954 -41.943,-39.002Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on reddit"
+            href="https://reddit.com/submit?url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f&title=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-3.446,265.638c0,-22.964 -18.616,-41.58 -41.58,-41.58c-11.211,0 -21.361,4.457 -28.841,11.666c-28.424,-20.508 -67.586,-33.757 -111.204,-35.278l18.941,-89.121l61.884,13.157c0.756,15.734 13.642,28.29 29.56,28.29c16.407,0 29.706,-13.299 29.706,-29.701c0,-16.403 -13.299,-29.702 -29.706,-29.702c-11.666,0 -21.657,6.792 -26.515,16.578l-69.105,-14.69c-1.922,-0.418 -3.939,-0.042 -5.585,1.036c-1.658,1.073 -2.811,2.761 -3.224,4.686l-21.152,99.438c-44.258,1.228 -84.046,14.494 -112.837,35.232c-7.468,-7.164 -17.589,-11.591 -28.757,-11.591c-22.965,0 -41.585,18.616 -41.585,41.58c0,16.896 10.095,31.41 24.568,37.918c-0.639,4.135 -0.99,8.328 -0.99,12.576c0,63.977 74.469,115.836 166.33,115.836c91.861,0 166.334,-51.859 166.334,-115.836c0,-4.218 -0.347,-8.387 -0.977,-12.493c14.564,-6.47 24.735,-21.034 24.735,-38.001Zm-119.474,108.193c-20.27,20.241 -59.115,21.816 -70.534,21.816c-11.428,0 -50.277,-1.575 -70.522,-21.82c-3.007,-3.008 -3.007,-7.882 0,-10.889c3.003,-2.999 7.882,-3.003 10.885,0c12.777,12.781 40.11,17.317 59.637,17.317c19.522,0 46.86,-4.536 59.657,-17.321c3.016,-2.999 7.886,-2.995 10.885,0.008c3.008,3.011 3.003,7.882 -0.008,10.889Zm-5.23,-48.781c-16.373,0 -29.701,-13.324 -29.701,-29.698c0,-16.381 13.328,-29.714 29.701,-29.714c16.378,0 29.706,13.333 29.706,29.714c0,16.374 -13.328,29.698 -29.706,29.698Zm-160.386,-29.702c0,-16.381 13.328,-29.71 29.714,-29.71c16.369,0 29.689,13.329 29.689,29.71c0,16.373 -13.32,29.693 -29.689,29.693c-16.386,0 -29.714,-13.32 -29.714,-29.693Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on facebook"
+            href="https://facebook.com/sharer/sharer.php?u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-106.468,0l0,-192.915l66.6,0l12.672,-82.621l-79.272,0l0,-53.617c0,-22.603 11.073,-44.636 46.58,-44.636l36.042,0l0,-70.34c0,0 -32.71,-5.582 -63.982,-5.582c-65.288,0 -107.96,39.569 -107.96,111.204l0,62.971l-72.573,0l0,82.621l72.573,0l0,192.915l-191.104,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on whatsapp"
+            href="https://api.whatsapp.com/send?text=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b%20-%20https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-58.673,127.703c-33.842,-33.881 -78.847,-52.548 -126.798,-52.568c-98.799,0 -179.21,80.405 -179.249,179.234c-0.013,31.593 8.241,62.428 23.927,89.612l-25.429,92.884l95.021,-24.925c26.181,14.28 55.659,21.807 85.658,21.816l0.074,0c98.789,0 179.206,-80.413 179.247,-179.243c0.018,-47.895 -18.61,-92.93 -52.451,-126.81Zm-126.797,275.782l-0.06,0c-26.734,-0.01 -52.954,-7.193 -75.828,-20.767l-5.441,-3.229l-56.386,14.792l15.05,-54.977l-3.542,-5.637c-14.913,-23.72 -22.791,-51.136 -22.779,-79.287c0.033,-82.142 66.867,-148.971 149.046,-148.971c39.793,0.014 77.199,15.531 105.329,43.692c28.128,28.16 43.609,65.592 43.594,105.4c-0.034,82.149 -66.866,148.983 -148.983,148.984Zm81.721,-111.581c-4.479,-2.242 -26.499,-13.075 -30.604,-14.571c-4.105,-1.495 -7.091,-2.241 -10.077,2.241c-2.986,4.483 -11.569,14.572 -14.182,17.562c-2.612,2.988 -5.225,3.364 -9.703,1.12c-4.479,-2.241 -18.91,-6.97 -36.017,-22.23c-13.314,-11.876 -22.304,-26.542 -24.916,-31.026c-2.612,-4.484 -0.279,-6.908 1.963,-9.14c2.016,-2.007 4.48,-5.232 6.719,-7.847c2.24,-2.615 2.986,-4.484 4.479,-7.472c1.493,-2.99 0.747,-5.604 -0.374,-7.846c-1.119,-2.241 -10.077,-24.288 -13.809,-33.256c-3.635,-8.733 -7.327,-7.55 -10.077,-7.688c-2.609,-0.13 -5.598,-0.158 -8.583,-0.158c-2.986,0 -7.839,1.121 -11.944,5.604c-4.105,4.484 -15.675,15.32 -15.675,37.364c0,22.046 16.048,43.342 18.287,46.332c2.24,2.99 31.582,48.227 76.511,67.627c10.685,4.615 19.028,7.371 25.533,9.434c10.728,3.41 20.492,2.929 28.209,1.775c8.605,-1.285 26.499,-10.833 30.231,-21.295c3.732,-10.464 3.732,-19.431 2.612,-21.298c-1.119,-1.869 -4.105,-2.99 -8.583,-5.232Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on telegram"
+            href="https://telegram.me/share/url?text=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f">
+            <svg version="1.1" xml:space="preserve" viewBox="2 2 28 28" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M26.49,29.86H5.5a3.37,3.37,0,0,1-2.47-1,3.35,3.35,0,0,1-1-2.47V5.48A3.36,3.36,0,0,1,3,3,3.37,3.37,0,0,1,5.5,2h21A3.38,3.38,0,0,1,29,3a3.36,3.36,0,0,1,1,2.46V26.37a3.35,3.35,0,0,1-1,2.47A3.38,3.38,0,0,1,26.49,29.86Zm-5.38-6.71a.79.79,0,0,0,.85-.66L24.73,9.24a.55.55,0,0,0-.18-.46.62.62,0,0,0-.41-.17q-.08,0-16.53,6.11a.59.59,0,0,0-.41.59.57.57,0,0,0,.43.52l4,1.24,1.61,4.83a.62.62,0,0,0,.63.43.56.56,0,0,0,.4-.17L16.54,20l4.09,3A.9.9,0,0,0,21.11,23.15ZM13.8,20.71l-1.21-4q8.72-5.55,8.78-5.55c.15,0,.23,0,.23.16a.18.18,0,0,1,0,.06s-2.51,2.3-7.52,6.8Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share Temporal/Restate/DBOS を Go で比較し Durable Execution を理解する on ycombinator"
+            href="https://news.ycombinator.com/submitlink?t=Temporal%2fRestate%2fDBOS%20%e3%82%92%20Go%20%e3%81%a7%e6%af%94%e8%bc%83%e3%81%97%20Durable%20Execution%20%e3%82%92%e7%90%86%e8%a7%a3%e3%81%99%e3%82%8b&u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fdurable-agent-loop%2f">
+            <svg version="1.1" xml:space="preserve" width="30px" height="30px" viewBox="0 0 512 512" fill="currentColor"
+                xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+                <path
+                    d="M449.446 0C483.971 0 512 28.03 512 62.554L512 449.446C512 483.97 483.97 512 449.446 512L62.554 512C28.03 512 0 483.97 0 449.446L0 62.554C0 28.03 28.029 0 62.554 0L449.446 0ZM183.8767 87.9921H121.8427L230.6673 292.4508V424.0079H281.3328V292.4508L390.1575 87.9921H328.1233L256 238.2489z" />
+            </svg>
+        </a>
+    </li>
+</ul>
+
+  </footer>
+</article>
+    </main>
+    
+<footer class="footer">
+        <span>&copy; 2026 <a href="https://jedipunkz.rocks/">jedipunkz 🚀 のブログ</a></span> · 
+
+    <span>
+        Powered by
+        <a href="https://gohugo.io/" rel="noopener noreferrer" target="_blank">Hugo</a> &
+        <a href="https://github.com/adityatelange/hugo-PaperMod/" rel="noopener" target="_blank">PaperMod</a>
+    </span>
+</footer>
+<a href="#top" aria-label="go to top" title="Go to Top (Alt + G)" class="top-link" id="top-link" accesskey="g">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 6" fill="currentColor">
+        <path d="M12 6H0l6-6z" />
+    </svg>
+</a><script type="module">
+  if (document.querySelector("pre.mermaid")) {
+    const { default: mermaid } = await import(
+      "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
+    );
+    
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "base",
+      themeVariables: {
+        darkMode: true,
+        background: "#1a1b26",
+        mainBkg: "#24283b",
+        primaryColor: "#24283b",
+        primaryTextColor: "#c0caf5",
+        primaryBorderColor: "#7aa2f7",
+        secondaryColor: "#414868",
+        secondaryTextColor: "#c0caf5",
+        secondaryBorderColor: "#565f89",
+        tertiaryColor: "#1f2335",
+        tertiaryTextColor: "#c0caf5",
+        tertiaryBorderColor: "#565f89",
+        lineColor: "#7dcfff",
+        textColor: "#c0caf5",
+        nodeTextColor: "#c0caf5",
+        edgeLabelBackground: "#1a1b26",
+        clusterBkg: "#1f2335",
+        clusterBorder: "#565f89",
+        titleColor: "#c0caf5"
+      }
+    });
+    await mermaid.run();
+  }
+</script>
+
+
+<script>
+    let menu = document.getElementById('menu')
+    if (menu) {
+        menu.scrollLeft = localStorage.getItem("menu-scroll-position");
+        menu.onscroll = function () {
+            localStorage.setItem("menu-scroll-position", menu.scrollLeft);
+        }
+    }
+
+    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+        anchor.addEventListener("click", function (e) {
+            e.preventDefault();
+            var id = this.getAttribute("href").substr(1);
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView({
+                    behavior: "smooth"
+                });
+            } else {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView();
+            }
+            if (id === "top") {
+                history.replaceState(null, null, " ");
+            } else {
+                history.pushState(null, null, `#${id}`);
+            }
+        });
+    });
+
+</script>
+<script>
+    var mybutton = document.getElementById("top-link");
+    window.onscroll = function () {
+        if (document.body.scrollTop > 800 || document.documentElement.scrollTop > 800) {
+            mybutton.style.visibility = "visible";
+            mybutton.style.opacity = "1";
+        } else {
+            mybutton.style.visibility = "hidden";
+            mybutton.style.opacity = "0";
+        }
+    };
+
+</script>
+<script>
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+        if (document.body.className.includes("dark")) {
+            document.body.classList.remove('dark');
+            localStorage.setItem("pref-theme", 'light');
+        } else {
+            document.body.classList.add('dark');
+            localStorage.setItem("pref-theme", 'dark');
+        }
+    })
+
+</script>
+<script>
+    document.querySelectorAll('pre > code').forEach((codeblock) => {
+        const container = codeblock.parentNode.parentNode;
+
+        const copybutton = document.createElement('button');
+        copybutton.classList.add('copy-code');
+        copybutton.innerHTML = 'コピー';
+
+        function copyingDone() {
+            copybutton.innerHTML = 'コピーされました!';
+            setTimeout(() => {
+                copybutton.innerHTML = 'コピー';
+            }, 2000);
+        }
+
+        copybutton.addEventListener('click', (cb) => {
+            if ('clipboard' in navigator) {
+                navigator.clipboard.writeText(codeblock.textContent);
+                copyingDone();
+                return;
+            }
+
+            const range = document.createRange();
+            range.selectNodeContents(codeblock);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            try {
+                document.execCommand('copy');
+                copyingDone();
+            } catch (e) { };
+            selection.removeRange(range);
+        });
+
+        if (container.classList.contains("highlight")) {
+            container.appendChild(copybutton);
+        } else if (container.parentNode.firstChild == container) {
+            
+        } else if (codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.nodeName == "TABLE") {
+            
+            codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.appendChild(copybutton);
+        } else {
+            
+            codeblock.parentNode.appendChild(copybutton);
+        }
+    });
+</script>
+</body>
+
+</html>

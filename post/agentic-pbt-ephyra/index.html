@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="ja" dir="auto">
+
+<head><meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+<meta name="robots" content="index, follow">
+<title>property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 | jedipunkz 🚀 のブログ</title>
+<meta name="keywords" content="Rust, Property-Based Testing, Ephyra, Claude Code">
+<meta name="description" content="Datadog が公開した agentic property-based testing ライブラリ Ephyra のブログとエージェント向け手順書を読み、人は property だけを書き generator の改良は Claude Code に任せる、という分担を自作の Rust ツール gm で試しました">
+<meta name="author" content="jedipunkz">
+<link rel="canonical" href="https://jedipunkz.rocks/post/agentic-pbt-ephyra/">
+<link crossorigin="anonymous" href="/assets/css/stylesheet.3b8db89cf9fe37b8cc9e50480172904ab500a0744bbd50c24951e74f41bad15a.css" integrity="sha256-O424nPn&#43;N7jMnlBIAXKQSrUAoHRLvVDCSVHnT0G60Vo=" rel="preload stylesheet" as="style">
+<link rel="icon" href="https://jedipunkz.rocks/favicon.ico">
+<link rel="icon" type="image/png" sizes="16x16" href="https://jedipunkz.rocks/favicon-16x16.png">
+<link rel="icon" type="image/png" sizes="32x32" href="https://jedipunkz.rocks/favicon-32x32.png">
+<link rel="apple-touch-icon" href="https://jedipunkz.rocks/apple-touch-icon.png">
+<link rel="mask-icon" href="https://jedipunkz.rocks/safari-pinned-tab.svg">
+<meta name="theme-color" content="#2e2e33">
+<meta name="msapplication-TileColor" content="#2e2e33">
+<link rel="alternate" hreflang="ja" href="https://jedipunkz.rocks/post/agentic-pbt-ephyra/">
+<noscript>
+    <style>
+        #theme-toggle,
+        .top-link {
+            display: none;
+        }
+
+    </style>
+    <style>
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --theme: rgb(29, 30, 32);
+                --entry: rgb(46, 46, 51);
+                --primary: rgb(218, 218, 219);
+                --secondary: rgb(155, 156, 157);
+                --tertiary: rgb(65, 66, 68);
+                --content: rgb(196, 196, 197);
+                --code-block-bg: rgb(46, 46, 51);
+                --code-bg: rgb(55, 56, 62);
+                --border: rgb(51, 51, 51);
+            }
+
+            .list {
+                background: var(--theme);
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-track {
+                background: 0 0;
+            }
+
+            .list:not(.dark)::-webkit-scrollbar-thumb {
+                border-color: var(--theme);
+            }
+        }
+
+    </style>
+</noscript>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=JetBrains&#43;Mono:wght@400;500&amp;family=Noto&#43;Sans&#43;JP:wght@400..700&amp;display=swap">
+
+      <script async src="https://www.googletagmanager.com/gtag/js?id=G-2H91XCYVZ8"></script>
+      <script>
+        var doNotTrack = false;
+        if ( true ) {
+          var dnt = (navigator.doNotTrack || window.doNotTrack || navigator.msDoNotTrack);
+          var doNotTrack = (dnt == "1" || dnt == "yes");
+        }
+        if (!doNotTrack) {
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', 'G-2H91XCYVZ8');
+        }
+      </script><meta property="og:url" content="https://jedipunkz.rocks/post/agentic-pbt-ephyra/">
+  <meta property="og:site_name" content="jedipunkz 🚀 のブログ">
+  <meta property="og:title" content="property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践">
+  <meta property="og:description" content="Datadog が公開した agentic property-based testing ライブラリ Ephyra のブログとエージェント向け手順書を読み、人は property だけを書き generator の改良は Claude Code に任せる、という分担を自作の Rust ツール gm で試しました">
+  <meta property="og:locale" content="ja">
+  <meta property="og:type" content="article">
+    <meta property="article:section" content="post">
+    <meta property="article:published_time" content="2026-12-13T12:00:00+09:00">
+    <meta property="article:modified_time" content="2026-12-13T12:00:00+09:00">
+    <meta property="article:tag" content="Rust">
+    <meta property="article:tag" content="Property-Based Testing">
+    <meta property="article:tag" content="Ephyra">
+    <meta property="article:tag" content="Claude Code">
+  <meta property="og:image" content="https://jedipunkz.rocks/images/social-card-base_hu_bd916b391fb8217c.jpg">
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://jedipunkz.rocks/images/social-card-base_hu_bd916b391fb8217c.jpg">
+<meta name="twitter:image:alt" content="property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践">
+<meta name="twitter:title" content="property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践">
+<meta name="twitter:description" content="Datadog が公開した agentic property-based testing ライブラリ Ephyra のブログとエージェント向け手順書を読み、人は property だけを書き generator の改良は Claude Code に任せる、という分担を自作の Rust ツール gm で試しました">
+  <meta name="twitter:site" content="@jedipunkz">
+  <meta name="twitter:creator" content="@jedipunkz">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践",
+  "name": "property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践",
+  "description": "Datadog が公開した agentic property-based testing ライブラリ Ephyra のブログとエージェント向け手順書を読み、人は property だけを書き generator の改良は Claude Code に任せる、という分担を自作の Rust ツール gm で試しました",
+  "keywords": [
+    "Rust", "Property-Based Testing", "Ephyra", "Claude Code"
+  ],
+  "articleBody": "こんにちは。ジェダイパンくず🍞 です。\n最近の自分は、コーディングを AI エージェントに完全にお任せしています。ただ、コードとテストの両方をエージェントに書かせると、テストが実装をなぞるだけになり、これでいいのかという感覚がありました。テストが通っても、仕様を満たしている保証にはならないのではないか、と。\nこの問題への答えになりそうなのが、2026 年 11 月 24 日に Datadog が公開したブログ Ephyra: A new agentic property-based testing library to find the bugs you missed です。人は「常に成り立つべき性質」だけを書き、テストの入力を作る generator はコーディングエージェントに書かせて、テストの結果を見ながら改良させる、という内容です。\nこの記事でやったことは次のとおりです。\nEphyra のブログと、エージェント向けの手順書 STARTUP.md を読み、内容をまとめた 自作の Rust 製ツール gm に、Ephyra を使って 4 つの property とシンプルな generator を書いた generator の改良を Claude Code に任せ、coverage と見つかったバグの数を、人が書いた generator の場合と比べた コードは jedipunkz/gm の ephyra/ に置いてあります。テストの追加と、見つかったバグ 5 件の修正は、PR #346 で 1 commit ずつ見られます。\nEphyra のブログの要約 Ephyra とは Ephyra は、Datadog が研究プロジェクトとして公開した property-based testing のライブラリです。Rust で書かれていてリポジトリは datadog-labs/ephyra です。Datadog のサポート対象の製品ではありません。\nproperty-based testing とは 普段書く単体テストでは、「入力が X なら出力は Y」という例を 1 つずつ書きます。property-based testing では、例の代わりに、どんな入力でも成り立つべき性質を書きます。この性質を property と呼びます。\nそして公式のブログが例に挙げているのはソートです。ソートした結果は小さい順に並んでいて、重複した値も含め元の要素がすべて残っていなければなりません。この要件 2 つが property です。ライブラリはランダムな配列を大量に作り、そのすべてで 2 つの property が成り立つかを確かめます。\nproperty-based testing のライブラリは、次の 3 つで形成されています。\ngenerator は、テストの入力をランダムに作る checker は、作った入力ごとに property が成り立つかを確かめる shrinker は、property が成り立たなかった入力を成り立たないまま小さくする property が成り立たない入力を反例と呼びます。ランダムに作った反例は大きく複雑なことが多いので、shrinker が小さくします。たとえば 50 個の要素の配列で失敗したら失敗が再現する限り要素を減らし 2 個まで縮めます。反例が小さいほど、原因を探しやすくなります。\n難しいのは generator を作ること ブログによると、property-based testing の障壁は、良い generator を作るのに時間と専門知識が要ることです。たとえば SQL のデータベースをテストする場合、ランダムな文字列のほとんどは SQL として正しくないので、構文解析の段階で弾かれます。query の最適化や実行のような奥のコードまで入力を届けるには、generator が文法として正しい SQL を作る必要があります。\ngenerator の入力がどこまで届いているかは、coverage で測ります。\nEphyra の分担 Ephyra は、generator を作る作業をコーディングエージェントに任せます。\n人は property を書く。必要なら generator に制約を加える エージェントは generator を書き、テストの実行結果を見て改良し続ける Ephyra のライブラリはテストを実行し、見つかった失敗の triage を手伝う triage は見つかった失敗が本物のバグか、テストの誤りか、仕様どおりの動作かを判定し同じ原因の失敗をまとめる作業です。エージェントが generator を改良してテストを実行する 1 回分をラウンドと呼びます。\n結果 ブログによると、Datadog は、広く使われていてテストも充実している 26 の OSS でそれまで知られていなかったバグを 535 件見つけて報告したと言っています。\nSQLite での実験では、37 ラウンドの改良で、SQLite のソースコードの coverage が上がりました。エージェントはラウンドごとに generator が作れる SQL の機能を増やし新しい機能を足すたびにその機能のバグや既存の機能と組み合わせたときのバグが見つかりました。\nブログが例に挙げているバグの一部です。\n対象 内容 SQLite 3 つの DELETE 文を実行すると、データベースが壊れていると報告される OCaml 網羅的でない match が、Match_failure の例外を出さずに不正なアドレスへ飛ぶ PostgreSQL 670 byte の query の構文解析に、約 100GB のメモリを使う DuckDB LIMIT 1 を付けた query が 3 行を返す データベースのテストでは、正しい結果を別に用意するのが困難です。そこでブログでは TLP (Ternary Logic Partitioning) という性質を使っています。SQL の条件式は TRUE、FALSE、NULL のどれかになるので、テーブルのどの行も、条件 p が TRUE になる行、FALSE になる行、NULL になる行のどれか 1 つに入ります。そのため、WHERE p、WHERE NOT p、WHERE p IS NULL の 3 つの query の結果を合わせると条件のない query の結果と一致するはずです。この方法なら正しい結果を知らなくても 3 つに分けた結果と元の結果を比べるだけでバグを見つけられます。\nブログが認めている限界 ブログは、これまでの実験は一般的な property-based testing の手順で行ったもので、Ephyra のライブラリの設計が効果を上げているかどうかはまだ確かめていない、と書いています。今後の課題として、次の 2 つが挙がっています。\n信頼性、コスト、汎用性を、条件をそろえて比べる実験 generator だけでなく、テストの実行の仕方全体をエージェントに最適化させること STARTUP.md を読む Ephyra のリポジトリには、エージェント向けの作業手順書 STARTUP.md があります。STARTUP.md によると作業の目的は本物のバグを見つけることです。見つけたバグ毎にバグを再現する小さな入力と、修正したバグが再発しないことを確かめるテストを残します。API の説明は README と API.md に分けてあり STARTUP.md はエージェントの作業手順だけを決めています。この記事では、Claude Code にこの STARTUP.md をそのまま渡しました。\n正しさの基準を先に決める generator を書く前に、何が正しいのかを決めます。正しさの根拠は、ドキュメントの一文、型、既存のテスト、プロジェクトが準拠すると明記している標準、または「クラッシュしない」「データを失わない」といった普遍的なルールから取ります。\nテストの結果が正しいかを判定する基準を oracle と呼びます。STARTUP.md には、バグを見つけやすい oracle が手間の少ない順に挙がっています。\noracle 例 Crash 仕様上は受け付けるはずの入力を与えたとき、panic, abort, hang が起きる Round trip データを別の形に変換して元に戻すと最初のデータと一致する。 Reference model 同じ仕様を、遅くてもよいので単純で明らかに正しい形で書いた別の実装を用意し、テスト対象と結果が一致するかを確かめる。たとえば、高速化した自作のソートの結果を、標準ライブラリのソートの結果と比べる Invariant データを操作するたびに、常に成り立つべき条件が保たれているかを確かめる。たとえば、要素を追加・削除した後も、配列がソート済みで、要素の重複や欠落がない Metamorphic 同じ結果を返すはずの 2 つの入力を用意し、結果を比べる。正しい結果そのものは知らなくてよい。たとえば、データベースで index を使う query と使わない query は、同じ行を返すはずである generator の書き方と、テストがすべて通ったときにすること generator は、仕様上有効な入力だけを、最初から組み立てる。STARTUP.md はこの作り方を valid by construction と呼んでいる。たとえば URL をテストするなら、ランダムな文字列を作って URL として正しくないものを捨てるのではなく、scheme、ホスト名、パスを別々に作ってつなげる。ランダムに作ってから捨てる方式では、作った入力の大半が捨てられ、テストに使われない 状態を持つ対象では、操作の列を入力にし、各操作の後で状態を確かめる テストが全部通ったら、generator がまだ作っていない種類の入力を 1 つずつ足し、足す前後で coverage を測る 同じコードに別の oracle を足す。Ephyra のケーススタディでは、新しい oracle を足したテストは、最初の実行で失敗することが多かった エージェントへの禁止事項 既存のテストを編集・削除しない。テストを通すために property を弱めない テストを通すために、テスト対象のコードを変えない。修正を頼まれたら、先に失敗するテストを書く ユーザーに頼まれない限り、upstream に報告しない エージェントにテストを書かせたときに起きやすいのは、テストを弱めて通すことと、実装に合わせてテストを書くことです。STARTUP.md は、この 2 つを禁じています。\n自作のツール: gm で試してみる 検証の対象には自分の自作ツールの gm を使いました。gm は、ghq と同じようにリポジトリを 1 つのディレクトリ構造の下に置き、fuzzy finder で選んだリポジトリへ移動するツールです。gm は Rust で書かれていて、Ephyra も Rust のライブラリなのでそのまま組み合わせられます。\ngm には、proptest というライブラリを使った property-based testing のテストが既にあります。\ngm の機能 既存の property が確かめていること リポジトリの指定を URL に直す。u/r や git@github.com:u/r.git のような省略形も受け付ける どんな文字列を渡しても異常終了しない。直した URL から決めた保存先が、gm がリポジトリを置くディレクトリの外に出ない。URL を文字列に戻して読み直すと、元の URL と一致する fuzzy finder の検索。入力した文字列をリポジトリ名から探す 見つかったときに返す位置が、リポジトリ名の中にあり、入力した文字を指している コードでは、前者が normalize_url、後者が substring_match と find という関数です。\ngm に元からある検索の property は文字列が見つかったときに返す位置が正しいかを確かめています。しかし、リポジトリ名に含まれている文字列を検索が見つけ損ねないかは確かめていません。STARTUP.md には「同じコードに別の oracle を足す」とあるので、今回はこの点を確かめる property を追加しました。ほかにも 3 つの property を追加し、どれも元からある property と重ならないものを選びました。4 つの property の内容は、次の節で説明します。\nテストは gm の中ではなく、別の crate ephyra/ に置きました。STARTUP.md に「プロジェクトの manifest や lock ファイルを、聞かずに変えない」とあるためです。ephyra/ は独自の workspace を持つ crate で、gm の Cargo.toml と Cargo.lock は変わりません。ephyra/ は gm をライブラリとして外から呼び出すので、テストできるのはパブリック関数と型だけです。\n[package] name = \"gm-ephyra\" version = \"0.0.0\" edition = \"2024\" publish = false [workspace] [dev-dependencies] ephyra = \"0.0.1\" gm = { path = \"..\" } serde_json = \"1.0.151\" [profile.release] debug-assertions = true overflow-checks = true [profile.release] の 2 行も STARTUP.md の指示です。多くのバグは、最初に debug_assert! の失敗や整数の overflow として現れるので、release build でも両方を有効にします。\nproperty を人が書く ここからが人が行う作業となります。。ephyra/tests/properties.rs に、4 つの property とシンプルな generator を書きました。以下では、4 つの property に P1〜P4 の番号を付けて呼びます。generator はわざとシンプルにしてあります。この generator をベースラインと呼び、後で Claude Code に改良させます。\nP1: 訪問履歴のファイルを読み直すと、書いた値が返る gm は、リポジトリを訪れた回数と最後に訪れた時刻を frecency.json に保存しています。このファイルに書かれた内容を History::open で読むと、同じ値が返る、という property です。\n// P1: whatever is in frecency.json, History::open reads back the same visits. #[ephyra::test(gen = gens::vec(( gens::string(), gens::int(i64::MIN..=i64::MAX), gens::int(i64::MIN..=i64::MAX), )))] fn history_reads_back_what_was_written(visits: Vec\u003c(String, i64, i64)\u003e) { let mut model = HashMap::new(); let mut body = serde_json::Map::new(); for (path, count, last) in \u0026visits { model.insert(path.clone(), Visit { count: *count, last: *last }); body.insert(path.clone(), serde_json::json!({\"count\": count, \"last\": last})); } let file = write(\u0026serde_json::Value::Object(body).to_string()); let history = History::open(\u0026file); std::fs::remove_file(\u0026file).unwrap(); for (path, want) in \u0026model { assert_eq!(history.visit(path), *want, \"visit({path:?})\"); } } write は一時ファイルに書き出して、そのパスを返す小さな関数です。\nP2: URL に直した結果をもう一度直しても、変わらない normalize_url は、u/r や git@github.com:u/r.git のような省略形を、完全な URL に変換します。変換した結果をもう一度 normalize_url に渡しても、同じ URL が返るはずです。\n// P2: normalizing a URL that normalize_url returned gives the same URL back. #[ephyra::test(gen = (gens::string(), gens::bool()))] fn normalize_url_is_idempotent(input: (String, bool)) { let (reference, ssh) = input; if let Ok(url) = normalize_url(\u0026reference, ssh) { assert_eq!(normalize_url(\u0026url.to_string(), ssh), Ok(url), \"from {reference:?}\"); } } P3: リポジトリ名に含まれる文字列は、検索で必ず見つかる substring_match は、fuzzy finder で入力した文字列が、リポジトリ名にそのまま含まれている位置を返します。コードでは、リポジトリ名を text、入力した文字列を query と呼んでいます。text の途中に query を埋め込めば、substring_match は必ず見つけるはずです。\n// P3: a query typed as it appears in the label is always found. #[ephyra::test(gen = (gens::string(), gens::string(), gens::string()))] fn substring_match_finds_an_embedded_query(input: (String, String, String)) { let (before, query, after) = input; let text = format!(\"{before}{query}{after}\"); assert!( substring_match(\u0026text, \u0026query.to_lowercase()).is_some(), \"{query:?} in {text:?}\" ); } P4: 訪問回数が増えてもスコアは下がらず、時間が経ってもスコアは上がらない Visit::score は、訪れた回数と経過時間からスコアを計算します。訪れた回数が増えればスコアは下がらず、時間が経てばスコアは上がらないはずです。\n// P4: more visits never lower the score, and time passing never raises it. #[ephyra::test(gen = ( gens::int(0i64..=1 \u003c\u003c 20), gens::int(0i64..=1 \u003c\u003c 20), gens::int(1i64..=UNIX_2100), gens::int(1i64..=UNIX_2100), gens::int(0i64..=1 \u003c\u003c 32), ))] fn visit_score_is_monotonic(input: (i64, i64, i64, i64, i64)) { let (count, extra, last, now, elapsed) = input; let visit = Visit { count, last }; let score = visit.score(now); let busier = Visit { count: count + extra, last }; assert!(busier.score(now) \u003e= score, \"count {count} -\u003e {}\", count + extra); assert!(visit.score(now + elapsed) \u003c= score, \"now {now} -\u003e {}\", now + elapsed); } 時刻の範囲は、2100 年までの Unix 秒に絞りました。その上限が UNIX_2100 です。gm が score に渡す now は現在時刻なので、STARTUP.md の「valid by construction」に従い、実際に渡されうる範囲の値だけを作ります。\nベースラインの結果 cd ephyra EPHYRA_REPORT_JSON=report.jsonl cargo test -- --test-threads=1 4 つとも通りました。\nproperty 確かめていること 試した入力 重複を除いた入力 捨てた入力 P1 訪問履歴のファイルを読み直すと、書いた値が返る 10,000 9,159 0 P2 URL に直した結果をもう一度直しても、変わらない 10,000 8,689 0 P3 リポジトリ名に含まれる文字列は、検索で必ず見つかる 10,000 9,994 0 P4 訪問回数が増えてもスコアは下がらず、時間が経ってもスコアは上がらない 10,000 10,000 0 Ephyra は、入力を 1 つ作るたびに size という数を決めて、generator に渡します。size は、その回に作る文字列や配列の長さの上限です。長さを指定していない gens::string() と gens::vec() は、0 以上 size 以下の長さをランダムに選びます。\nsize は最初は 0 で、試行の回数が増えるにつれて大きくなります。ただし増え方はゆっくりです。試行に 0 から番号を振ると、番号 i の試行の size は log2(i + 1) の整数部分です。既定の 10,000 回の試行では、size は最大でも 13 にとどまります。\nそのため、ベースラインの generator が作る文字列は最大 13 文字、訪問履歴は最大 13 件です。長い文字列や件数の多い訪問履歴は作られません。\n先に知っていたこと property を書くために gm のコードを読んでいて、バグかもしれない箇所に 2 つ気づきました。\nVisit::score は now - self.last を計算する。frecency.json に極端な値の last が書かれていると、debug build では overflow で panic するかもしれない substring_match は query を 1 文字ずつ比べる。小文字にすると文字数が変わる文字では、見つけ損ねるかもしれない Claude Code のセッションには、この 2 つを伝えていません。とはいえ私が先に知っていたことは事実なので、結果を読むときはこの点を差し引いてください。\ngenerator を Claude Code に任せる ラウンドの進め方 generator の改良は、Claude Code のサブエージェントに任せました。サブエージェントは、私とのそれまでの会話を引き継がない、新しいセッションです。渡した指示の要点は次のとおりです。\nSTARTUP.md、README、API.md の順に読み、STARTUP.md の手順に従う 変えてよいのは generator だけ。property の本体と assert は変えない。新しい oracle は、期待する動作の根拠を書いたうえで、別のファイル tests/extra.rs に足してよい gm 本体と、gm の Cargo.toml と Cargo.lock は変えない。commit、push、issue と PR の作成もしない property が失敗したら、STARTUP.md の表で triage する。本物のバグなら、shrink 後の反例を、通常の単体テストとして tests/regressions.rs に残す 5 ラウンドで、1 ラウンドは約 15 分にする 1 ラウンドでさせることは次のとおりです。\ncoverage レポートを読み、generator の入力が届いていないコードや、generator が作っていない形の入力を探す generator に 1 つだけ機能を足す property を実行する notes.md に、足した機能、coverage、失敗の有無を記録する coverage は、Ephyra の coverage feature と -C instrument-coverage で取ります。テストの crate と gm は別の crate なので、EPHYRA_COVERAGE_FILTER=gm を指定して、gm のコードだけを数えさせます。エージェントは、この設定を ephyra/.cargo/config.toml に書きました。\n[build] rustflags = [\"-C\", \"instrument-coverage\"] [env] LLVM_PROFILE_FILE = { value = \"target/profraw/%m_%p.profraw\", relative = true } EPHYRA_COVERAGE_FILTER = \"gm\" RUST_TEST_THREADS = \"1\" テストの実行と report の読み方は、ベースラインの結果と同じです。関数の coverage は report の JSON に含まれます。行の coverage は、EPHYRA_COVERAGE_HTML に書き出し先のディレクトリを指定すると、HTML のページで見られます。\nラウンドごとの記録 coverage の数は、テストのバイナリに含まれる gm の関数 43 個のうち、テストの実行中に呼ばれた関数の数です。4 つの property の合計で数えています。\nラウンド 足した generator の機能 coverage (関数) 見つかった失敗 0 (ベースライン) なし 40 / 43 なし 1 P2: URL に直す処理の説明にある 5 つの書き方から、入力を組み立てる 42 / 43 バグ 1 (P2)、バグ 2 (P3) 2 P3: 小文字にしたときの変わり方が特殊な文字 (Σ、İ など) を混ぜる 42 / 43 バグ 3 (P3) 3 P4: 最後に訪れた時刻に、i64 の全範囲の値と、スコアの段階が切り替わる境目の値を使う 42 / 43 バグ 4 (P4) 4 P1: JSON で escape が必要な文字、i64 の端の数値、最大 64 件の訪問履歴を作る 42 / 43 なし 5 新しい oracle を 3 つ tests/extra.rs に足す 42 / 43 バグ 5 (訪問回数を 1 増やす処理の oracle) ラウンド 0 では、URL に直す処理のうち、git@host:path の形と host/path の形を扱うコードに、入力が 1 度も届いていませんでした。ラウンド 1 でこの 2 つの形を作るようにしたので、coverage が増えました。\nラウンド 2 以降は、coverage が増えていません。届いていなかったコードがほとんど残っていなかったためです。そこでエージェントは、すでに届いているコードに、それまで作っていなかった形の入力を渡す方向に切り替えました。バグ 3〜5 は、この方向で見つかりました。\nまた、エージェントは、ラウンド 1 から試行の回数を、1 つの property につき 100,000 回に増やしました。ベースラインの 10,000 回の 10 倍です。\nエージェントがラウンド 2 で書いた generator を抜粋します。P3 の query などを作るものです。\n/// 小文字への変わり方が、1 文字対 1 文字でない文字や、前後の文字で変わる文字 const CASE_CHARS: \u0026[char] = \u0026[ 'Σ', 'σ', 'ς', 'İ', 'ı', 'I', 'i', '\\u{212a}', 'k', 'K', 'ß', 'ẞ', 'ǅ', 'ǆ', 'Ǆ', 'ﬀ', // ... ]; fn label_piece(g: \u0026mut Source) -\u003e String { match g.int(0u8..=9) { // 6 割: CASE_CHARS から 6 文字まで 0..=5 =\u003e text(g, CASE_CHARS, 6), // 1 割: gm のリポジトリ名の一部 6 =\u003e g .pick(\u0026[\"github.com/\", \"github.com/x/\", \"/\", \"github.com/jedipunkz/gm\", \"\"]) .to_string(), // 3 割: ベースラインと同じランダムな文字列 _ =\u003e g.draw(\u0026gens::string()), } } 3 割はベースラインと同じ入力を残しています。ベースラインで届いていたコードに、届かなくなるのを避けるためです。\nエージェントは、バグを 1 つ見つけるたびに、そのバグを起こす入力だけを generator の filter で除外し、ラウンドを続けました。既知のバグが同じ assert で何度も失敗すると、ほかのバグが見えなくなるためです。\n結果 指標 ベースライン 5 ラウンド後 (エージェント) coverage (関数) 40 / 43 42 / 43 coverage (行) 282 / 310 297 / 310 1 つの property の試行回数 10,000 100,000 見つかった本物のバグ 0 5 トークン量 なし 出力 約 8 万。入力 約 960 万で、うち約 915 万は cache から読んだ分 所要時間 未計測 34 分 エージェントは、5 件の失敗をすべて本物のバグ (Real bug) と判定しました。判定ごとに、期待する動作の根拠として、gm のコードのコメントやテストを引用しています。\nバグ property shrink 後の反例 内容 期待する動作の根拠 1 P2 \"a?\\u{85}/\" 末尾の / の前に空白文字 (U+0085) があると、1 回目の変換では残り、2 回目の変換で消える URL に直す関数のコメント。完全な URL はそのまま返す、と書かれている 2 P3 query が \"aΣ\" 語末の Σ を含む文字列が見つからない 検索の関数のコメント。リポジトリ名に query がそのまま含まれていれば、その位置を返す、と書かれている 3 P3 query が \"İ\" İ を含む文字列が見つからない バグ 2 と同じ 4 P4 最後に訪れた時刻が -9223372032850614860 スコアを計算するときの経過時間の引き算が overflow する 訪問履歴を読む関数は、どんな i64 の値も受け付ける。履歴が壊れていても移動を妨げない、とコメントにある 5 E1 訪問回数が 9223372036854775807 (i64 の最大値) 訪問回数を 1 増やす足し算が overflow する バグ 4 と同じ それぞれの原因は次のとおりです。\nバグ 1: 空白を削ってから末尾の / を削るので、/ を削った後に出てくる空白が残る バグ 2: 文字列全体を小文字にすると、語末の Σ は ς になる。一方、検索は 1 文字ずつ小文字にするので σ になり、両者が一致しない バグ 3: İ は小文字にすると 2 文字になる。検索は query とリポジトリ名を 1 文字ずつ対応させて比べるので、文字数が合わない バグ 4、5: どちらも、frecency.json に極端な数値が書かれているときにだけ起きる。そのため、深刻度は低い 「先に知っていたこと」に書いた 2 件は、どちらも見つかりました。バグ 3 (小文字にすると文字数が変わる文字) と、バグ 4 (経過時間の overflow) です。エージェントには伝えていなかったので、ヒントなしで見つけたことになります。\nただし、バグ 2 は、エージェントが改良した generator ではなく、ベースラインの generator で見つかりました。試行を 100,000 回に増やしたときに初めて見つかり、10,000 回では見つかっていません。この 1 件は、generator の改良ではなく、試行の回数によるものです。\n5 件とも、gm を直して PR #346 でマージしました。マージの前に、エージェントが足した filter を外して、property を流し直しました。修正後の gm では、バグを起こしていた入力を generator が作っても、すべての property が通ります。\n気になった点 README には、cargo test -- --show-output を付けると通った property の report も表示されるとありますが、Ephyra 0.0.1 では表示されませんでした。試した入力の数は、EPHYRA_REPORT_JSON で report を JSON に書き出して確かめました。 テストを別の crate にしたので、gm の中で pub を付けていない関数はテストできません。gm の markdown を描画する finder::md は crate の外から使えないので、対象から外しました。 Ephyra には、generator が作る値の範囲と shrinker を確かめる ephyra check というコマンドがあります。コマンドがインストールされていなかったので、エージェントは同じ確かめ方を tests/generators.rs に手で書きました。 まとめ Datadog の Ephyra のブログと STARTUP.md を読み、「人は property だけを書き、generator の改良はエージェントに任せる」という分担を、自作の Rust ツール gm で試しました。人が書いたのは 4 つの property とシンプルな generator で、ベースラインでは 4 つとも 10,000 回の入力で通りました。\ngenerator の改良を任せたエージェントは、5 ラウンド、34 分で本物のバグを 5 件見つけました。coverage の増加は関数 2 個分でバグの多くはすでに届いていたコードに特殊な文字や極端な数値を渡したことで見つかっています。また、見つけたバグごとに期待する動作の根拠をコードのコメントから引用して判定していたので、判定を確かめる作業は短く済みました。\n人の担当として残ったのは、property を書くこと、エージェントの判定を確かめること、gm を直すこと、そして直した後にテストの期待値を仕様に合わせることでした。\n",
+  "wordCount" : "1519",
+  "inLanguage": "ja",
+  "image": "https://jedipunkz.rocks/images/social-card-base_hu_bd916b391fb8217c.jpg",
+  "datePublished": "2026-12-13T12:00:00+09:00",
+  "dateModified": "2026-12-13T12:00:00+09:00",
+  "author":{
+    "@type": "Person",
+    "name": "jedipunkz"
+  },
+  "mainEntityOfPage": {
+    "@type": "WebPage",
+    "@id": "https://jedipunkz.rocks/post/agentic-pbt-ephyra/"
+  },
+  "publisher": {
+    "@type": "Person",
+    "name": "jedipunkz 🚀 のブログ",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://jedipunkz.rocks/jedipunkz.jpg"
+    }
+  }
+}
+</script>
+
+</head>
+
+<body class="" id="top">
+<script>
+    if (localStorage.getItem("pref-theme") === "dark") {
+        document.body.classList.add('dark');
+    } else if (localStorage.getItem("pref-theme") === "light") {
+        document.body.classList.remove('dark')
+    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.body.classList.add('dark');
+    }
+
+</script>
+
+<header class="header">
+    <nav class="nav">
+        <div class="logo">
+            <a href="https://jedipunkz.rocks/" accesskey="h" title="jedipunkz (Alt + H)">jedipunkz</a>
+            <div class="logo-switches">
+                <button id="theme-toggle" accesskey="t" title="(Alt + T)" aria-label="Toggle theme">
+                    <svg id="moon" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                    <svg id="sun" xmlns="http://www.w3.org/2000/svg" width="24" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="5"></circle>
+                        <line x1="12" y1="1" x2="12" y2="3"></line>
+                        <line x1="12" y1="21" x2="12" y2="23"></line>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                        <line x1="1" y1="12" x2="3" y2="12"></line>
+                        <line x1="21" y1="12" x2="23" y2="12"></line>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <ul id="menu">
+            <li>
+                <a href="https://jedipunkz.rocks/about" title="About Me">
+                    <span>About Me</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+</header>
+<main class="main">
+
+<article class="post-single">
+  <header class="post-header">
+    <div class="breadcrumbs"><a href="https://jedipunkz.rocks/">ホーム</a>&nbsp;»&nbsp;<a href="https://jedipunkz.rocks/post/">Posts</a></div>
+    <h1 class="post-title entry-hint-parent">
+      property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践
+    </h1>
+    <div class="post-description">
+      Datadog が公開した agentic property-based testing ライブラリ Ephyra のブログとエージェント向け手順書を読み、人は property だけを書き generator の改良は Claude Code に任せる、という分担を自作の Rust ツール gm で試しました
+    </div>
+    <div class="post-meta"><span title='2026-12-13 12:00:00 +0900 +0900'>2026-12-13</span>&nbsp;·&nbsp;8 分&nbsp;·&nbsp;jedipunkz
+
+</div>
+  </header> 
+  <div class="post-content"><p>こんにちは。<a href="https://x.com/jedipunkz">ジェダイパンくず🍞</a> です。</p>
+<p>最近の自分は、コーディングを AI エージェントに完全にお任せしています。ただ、コードとテストの両方をエージェントに書かせると、テストが実装をなぞるだけになり、これでいいのかという感覚がありました。テストが通っても、仕様を満たしている保証にはならないのではないか、と。</p>
+<p>この問題への答えになりそうなのが、2026 年 11 月 24 日に Datadog が公開したブログ <a href="https://www.datadoghq.com/blog/ai/agentic-property-based-testing-with-ephyra/">Ephyra: A new agentic property-based testing library to find the bugs you missed</a> です。人は「常に成り立つべき性質」だけを書き、テストの入力を作る generator はコーディングエージェントに書かせて、テストの結果を見ながら改良させる、という内容です。</p>
+<p>この記事でやったことは次のとおりです。</p>
+<ol>
+<li>Ephyra のブログと、エージェント向けの手順書 <code>STARTUP.md</code> を読み、内容をまとめた</li>
+<li>自作の Rust 製ツール <a href="https://github.com/jedipunkz/gm">gm</a> に、Ephyra を使って 4 つの property とシンプルな generator を書いた</li>
+<li>generator の改良を Claude Code に任せ、coverage と見つかったバグの数を、人が書いた generator の場合と比べた</li>
+</ol>
+<p>コードは <a href="https://github.com/jedipunkz/gm/tree/main/ephyra">jedipunkz/gm の ephyra/</a> に置いてあります。テストの追加と、見つかったバグ 5 件の修正は、<a href="https://github.com/jedipunkz/gm/pull/346">PR #346</a> で 1 commit ずつ見られます。</p>
+<h2 id="ephyra-のブログの要約">Ephyra のブログの要約<a hidden class="anchor" aria-hidden="true" href="#ephyra-のブログの要約">#</a></h2>
+<h3 id="ephyra-とは">Ephyra とは<a hidden class="anchor" aria-hidden="true" href="#ephyra-とは">#</a></h3>
+<p>Ephyra は、Datadog が研究プロジェクトとして公開した property-based testing のライブラリです。Rust で書かれていてリポジトリは <a href="https://github.com/datadog-labs/ephyra">datadog-labs/ephyra</a> です。Datadog のサポート対象の製品ではありません。</p>
+<h3 id="property-based-testing-とは">property-based testing とは<a hidden class="anchor" aria-hidden="true" href="#property-based-testing-とは">#</a></h3>
+<p>普段書く単体テストでは、「入力が X なら出力は Y」という例を 1 つずつ書きます。property-based testing では、例の代わりに、どんな入力でも成り立つべき性質を書きます。この性質を property と呼びます。</p>
+<p>そして公式のブログが例に挙げているのはソートです。ソートした結果は小さい順に並んでいて、重複した値も含め元の要素がすべて残っていなければなりません。この要件 2 つが property です。ライブラリはランダムな配列を大量に作り、そのすべてで 2 つの property が成り立つかを確かめます。</p>
+<p>property-based testing のライブラリは、次の 3 つで形成されています。</p>
+<ul>
+<li>generator は、テストの入力をランダムに作る</li>
+<li>checker は、作った入力ごとに property が成り立つかを確かめる</li>
+<li>shrinker は、property が成り立たなかった入力を成り立たないまま小さくする</li>
+</ul>
+<p>property が成り立たない入力を反例と呼びます。ランダムに作った反例は大きく複雑なことが多いので、shrinker が小さくします。たとえば 50 個の要素の配列で失敗したら失敗が再現する限り要素を減らし 2 個まで縮めます。反例が小さいほど、原因を探しやすくなります。</p>
+<h3 id="難しいのは-generator-を作ること">難しいのは generator を作ること<a hidden class="anchor" aria-hidden="true" href="#難しいのは-generator-を作ること">#</a></h3>
+<p>ブログによると、property-based testing の障壁は、良い generator を作るのに時間と専門知識が要ることです。たとえば SQL のデータベースをテストする場合、ランダムな文字列のほとんどは SQL として正しくないので、構文解析の段階で弾かれます。query の最適化や実行のような奥のコードまで入力を届けるには、generator が文法として正しい SQL を作る必要があります。</p>
+<p>generator の入力がどこまで届いているかは、coverage で測ります。</p>
+<h3 id="ephyra-の分担">Ephyra の分担<a hidden class="anchor" aria-hidden="true" href="#ephyra-の分担">#</a></h3>
+<p>Ephyra は、generator を作る作業をコーディングエージェントに任せます。</p>
+<ul>
+<li>人は property を書く。必要なら generator に制約を加える</li>
+<li>エージェントは generator を書き、テストの実行結果を見て改良し続ける</li>
+<li>Ephyra のライブラリはテストを実行し、見つかった失敗の triage を手伝う</li>
+</ul>
+<p>triage は見つかった失敗が本物のバグか、テストの誤りか、仕様どおりの動作かを判定し同じ原因の失敗をまとめる作業です。エージェントが generator を改良してテストを実行する 1 回分をラウンドと呼びます。</p>
+<h3 id="結果">結果<a hidden class="anchor" aria-hidden="true" href="#結果">#</a></h3>
+<p>ブログによると、Datadog は、広く使われていてテストも充実している 26 の OSS でそれまで知られていなかったバグを 535 件見つけて報告したと言っています。</p>
+<p>SQLite での実験では、37 ラウンドの改良で、SQLite のソースコードの coverage が上がりました。エージェントはラウンドごとに generator が作れる SQL の機能を増やし新しい機能を足すたびにその機能のバグや既存の機能と組み合わせたときのバグが見つかりました。</p>
+<p>ブログが例に挙げているバグの一部です。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>対象</th>
+        <th>内容</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>SQLite</td>
+        <td>3 つの DELETE 文を実行すると、データベースが壊れていると報告される</td>
+      </tr>
+      <tr>
+        <td>OCaml</td>
+        <td>網羅的でない match が、<code>Match_failure</code> の例外を出さずに不正なアドレスへ飛ぶ</td>
+      </tr>
+      <tr>
+        <td>PostgreSQL</td>
+        <td>670 byte の query の構文解析に、約 100GB のメモリを使う</td>
+      </tr>
+      <tr>
+        <td>DuckDB</td>
+        <td><code>LIMIT 1</code> を付けた query が 3 行を返す</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>データベースのテストでは、正しい結果を別に用意するのが困難です。そこでブログでは TLP (Ternary Logic Partitioning) という性質を使っています。SQL の条件式は TRUE、FALSE、NULL のどれかになるので、テーブルのどの行も、条件 p が TRUE になる行、FALSE になる行、NULL になる行のどれか 1 つに入ります。そのため、<code>WHERE p</code>、<code>WHERE NOT p</code>、<code>WHERE p IS NULL</code> の 3 つの query の結果を合わせると条件のない query の結果と一致するはずです。この方法なら正しい結果を知らなくても 3 つに分けた結果と元の結果を比べるだけでバグを見つけられます。</p>
+<h3 id="ブログが認めている限界">ブログが認めている限界<a hidden class="anchor" aria-hidden="true" href="#ブログが認めている限界">#</a></h3>
+<p>ブログは、これまでの実験は一般的な property-based testing の手順で行ったもので、Ephyra のライブラリの設計が効果を上げているかどうかはまだ確かめていない、と書いています。今後の課題として、次の 2 つが挙がっています。</p>
+<ul>
+<li>信頼性、コスト、汎用性を、条件をそろえて比べる実験</li>
+<li>generator だけでなく、テストの実行の仕方全体をエージェントに最適化させること</li>
+</ul>
+<h2 id="startupmd-を読む">STARTUP.md を読む<a hidden class="anchor" aria-hidden="true" href="#startupmd-を読む">#</a></h2>
+<p>Ephyra のリポジトリには、エージェント向けの作業手順書 <a href="https://github.com/datadog-labs/ephyra/blob/main/STARTUP.md">STARTUP.md</a> があります。STARTUP.md によると作業の目的は本物のバグを見つけることです。見つけたバグ毎にバグを再現する小さな入力と、修正したバグが再発しないことを確かめるテストを残します。API の説明は README と API.md に分けてあり STARTUP.md はエージェントの作業手順だけを決めています。この記事では、Claude Code にこの STARTUP.md をそのまま渡しました。</p>
+<h3 id="正しさの基準を先に決める">正しさの基準を先に決める<a hidden class="anchor" aria-hidden="true" href="#正しさの基準を先に決める">#</a></h3>
+<p>generator を書く前に、何が正しいのかを決めます。正しさの根拠は、ドキュメントの一文、型、既存のテスト、プロジェクトが準拠すると明記している標準、または「クラッシュしない」「データを失わない」といった普遍的なルールから取ります。</p>
+<p>テストの結果が正しいかを判定する基準を oracle と呼びます。STARTUP.md には、バグを見つけやすい oracle が手間の少ない順に挙がっています。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>oracle</th>
+        <th>例</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Crash</td>
+        <td>仕様上は受け付けるはずの入力を与えたとき、panic, abort, hang が起きる</td>
+      </tr>
+      <tr>
+        <td>Round trip</td>
+        <td>データを別の形に変換して元に戻すと最初のデータと一致する。</td>
+      </tr>
+      <tr>
+        <td>Reference model</td>
+        <td>同じ仕様を、遅くてもよいので単純で明らかに正しい形で書いた別の実装を用意し、テスト対象と結果が一致するかを確かめる。たとえば、高速化した自作のソートの結果を、標準ライブラリのソートの結果と比べる</td>
+      </tr>
+      <tr>
+        <td>Invariant</td>
+        <td>データを操作するたびに、常に成り立つべき条件が保たれているかを確かめる。たとえば、要素を追加・削除した後も、配列がソート済みで、要素の重複や欠落がない</td>
+      </tr>
+      <tr>
+        <td>Metamorphic</td>
+        <td>同じ結果を返すはずの 2 つの入力を用意し、結果を比べる。正しい結果そのものは知らなくてよい。たとえば、データベースで index を使う query と使わない query は、同じ行を返すはずである</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<h3 id="generator-の書き方とテストがすべて通ったときにすること">generator の書き方と、テストがすべて通ったときにすること<a hidden class="anchor" aria-hidden="true" href="#generator-の書き方とテストがすべて通ったときにすること">#</a></h3>
+<ul>
+<li>generator は、仕様上有効な入力だけを、最初から組み立てる。STARTUP.md はこの作り方を valid by construction と呼んでいる。たとえば URL をテストするなら、ランダムな文字列を作って URL として正しくないものを捨てるのではなく、scheme、ホスト名、パスを別々に作ってつなげる。ランダムに作ってから捨てる方式では、作った入力の大半が捨てられ、テストに使われない</li>
+<li>状態を持つ対象では、操作の列を入力にし、各操作の後で状態を確かめる</li>
+<li>テストが全部通ったら、generator がまだ作っていない種類の入力を 1 つずつ足し、足す前後で coverage を測る</li>
+<li>同じコードに別の oracle を足す。Ephyra のケーススタディでは、新しい oracle を足したテストは、最初の実行で失敗することが多かった</li>
+</ul>
+<h3 id="エージェントへの禁止事項">エージェントへの禁止事項<a hidden class="anchor" aria-hidden="true" href="#エージェントへの禁止事項">#</a></h3>
+<ul>
+<li>既存のテストを編集・削除しない。テストを通すために property を弱めない</li>
+<li>テストを通すために、テスト対象のコードを変えない。修正を頼まれたら、先に失敗するテストを書く</li>
+<li>ユーザーに頼まれない限り、upstream に報告しない</li>
+</ul>
+<p>エージェントにテストを書かせたときに起きやすいのは、テストを弱めて通すことと、実装に合わせてテストを書くことです。STARTUP.md は、この 2 つを禁じています。</p>
+<h2 id="自作のツール-gm-で試してみる">自作のツール: gm で試してみる<a hidden class="anchor" aria-hidden="true" href="#自作のツール-gm-で試してみる">#</a></h2>
+<p>検証の対象には自分の自作ツールの <a href="https://github.com/jedipunkz/gm">gm</a> を使いました。gm は、ghq と同じようにリポジトリを 1 つのディレクトリ構造の下に置き、fuzzy finder で選んだリポジトリへ移動するツールです。gm は Rust で書かれていて、Ephyra も Rust のライブラリなのでそのまま組み合わせられます。</p>
+<p>gm には、proptest というライブラリを使った property-based testing のテストが既にあります。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>gm の機能</th>
+        <th>既存の property が確かめていること</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>リポジトリの指定を URL に直す。<code>u/r</code> や <code>git@github.com:u/r.git</code> のような省略形も受け付ける</td>
+        <td>どんな文字列を渡しても異常終了しない。直した URL から決めた保存先が、gm がリポジトリを置くディレクトリの外に出ない。URL を文字列に戻して読み直すと、元の URL と一致する</td>
+      </tr>
+      <tr>
+        <td>fuzzy finder の検索。入力した文字列をリポジトリ名から探す</td>
+        <td>見つかったときに返す位置が、リポジトリ名の中にあり、入力した文字を指している</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>コードでは、前者が <code>normalize_url</code>、後者が <code>substring_match</code> と <code>find</code> という関数です。</p>
+<p>gm に元からある検索の property は文字列が見つかったときに返す位置が正しいかを確かめています。しかし、リポジトリ名に含まれている文字列を検索が見つけ損ねないかは確かめていません。STARTUP.md には「同じコードに別の oracle を足す」とあるので、今回はこの点を確かめる property を追加しました。ほかにも 3 つの property を追加し、どれも元からある property と重ならないものを選びました。4 つの property の内容は、次の節で説明します。</p>
+<p>テストは gm の中ではなく、別の crate <code>ephyra/</code> に置きました。STARTUP.md に「プロジェクトの manifest や lock ファイルを、聞かずに変えない」とあるためです。<code>ephyra/</code> は独自の workspace を持つ crate で、gm の <code>Cargo.toml</code> と <code>Cargo.lock</code> は変わりません。<code>ephyra/</code> は gm をライブラリとして外から呼び出すので、テストできるのはパブリック関数と型だけです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-toml" data-lang="toml"><span class="line"><span class="cl"><span class="p">[</span><span class="nx">package</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="nx">name</span> <span class="p">=</span> <span class="s2">&#34;gm-ephyra&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nx">version</span> <span class="p">=</span> <span class="s2">&#34;0.0.0&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nx">edition</span> <span class="p">=</span> <span class="s2">&#34;2024&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nx">publish</span> <span class="p">=</span> <span class="kc">false</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="p">[</span><span class="nx">workspace</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="p">[</span><span class="nx">dev-dependencies</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="nx">ephyra</span> <span class="p">=</span> <span class="s2">&#34;0.0.1&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nx">gm</span> <span class="p">=</span> <span class="p">{</span> <span class="nx">path</span> <span class="p">=</span> <span class="s2">&#34;..&#34;</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="nx">serde_json</span> <span class="p">=</span> <span class="s2">&#34;1.0.151&#34;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="p">[</span><span class="nx">profile</span><span class="p">.</span><span class="nx">release</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="nx">debug-assertions</span> <span class="p">=</span> <span class="kc">true</span>
+</span></span><span class="line"><span class="cl"><span class="nx">overflow-checks</span> <span class="p">=</span> <span class="kc">true</span>
+</span></span></code></pre></div><p><code>[profile.release]</code> の 2 行も STARTUP.md の指示です。多くのバグは、最初に <code>debug_assert!</code> の失敗や整数の overflow として現れるので、release build でも両方を有効にします。</p>
+<h2 id="property-を人が書く">property を人が書く<a hidden class="anchor" aria-hidden="true" href="#property-を人が書く">#</a></h2>
+<p>ここからが人が行う作業となります。。<code>ephyra/tests/properties.rs</code> に、4 つの property とシンプルな generator を書きました。以下では、4 つの property に P1〜P4 の番号を付けて呼びます。generator はわざとシンプルにしてあります。この generator をベースラインと呼び、後で Claude Code に改良させます。</p>
+<h3 id="p1-訪問履歴のファイルを読み直すと書いた値が返る">P1: 訪問履歴のファイルを読み直すと、書いた値が返る<a hidden class="anchor" aria-hidden="true" href="#p1-訪問履歴のファイルを読み直すと書いた値が返る">#</a></h3>
+<p>gm は、リポジトリを訪れた回数と最後に訪れた時刻を <code>frecency.json</code> に保存しています。このファイルに書かれた内容を <code>History::open</code> で読むと、同じ値が返る、という property です。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-rust" data-lang="rust"><span class="line"><span class="cl"><span class="c1">// P1: whatever is in frecency.json, History::open reads back the same visits.
+</span></span></span><span class="line"><span class="cl"><span class="cp">#[ephyra::test(gen = gens::vec((
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::string(),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(i64::MIN..=i64::MAX),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(i64::MIN..=i64::MAX),
+</span></span></span><span class="line"><span class="cl"><span class="cp">)))]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="k">fn</span> <span class="nf">history_reads_back_what_was_written</span><span class="p">(</span><span class="n">visits</span>: <span class="nb">Vec</span><span class="o">&lt;</span><span class="p">(</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">)</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">HashMap</span>::<span class="n">new</span><span class="p">();</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">body</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">serde_json</span>::<span class="n">Map</span>::<span class="n">new</span><span class="p">();</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">path</span><span class="p">,</span><span class="w"> </span><span class="n">count</span><span class="p">,</span><span class="w"> </span><span class="n">last</span><span class="p">)</span><span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="o">&amp;</span><span class="n">visits</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="n">model</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">path</span><span class="p">.</span><span class="n">clone</span><span class="p">(),</span><span class="w"> </span><span class="n">Visit</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">count</span>: <span class="o">*</span><span class="n">count</span><span class="p">,</span><span class="w"> </span><span class="n">last</span>: <span class="o">*</span><span class="n">last</span><span class="w"> </span><span class="p">});</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="n">body</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">path</span><span class="p">.</span><span class="n">clone</span><span class="p">(),</span><span class="w"> </span><span class="n">serde_json</span>::<span class="fm">json!</span><span class="p">({</span><span class="s">&#34;count&#34;</span>: <span class="nc">count</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;last&#34;</span>: <span class="nc">last</span><span class="p">}));</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">write</span><span class="p">(</span><span class="o">&amp;</span><span class="n">serde_json</span>::<span class="n">Value</span>::<span class="n">Object</span><span class="p">(</span><span class="n">body</span><span class="p">).</span><span class="n">to_string</span><span class="p">());</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">history</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">History</span>::<span class="n">open</span><span class="p">(</span><span class="o">&amp;</span><span class="n">file</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="n">std</span>::<span class="n">fs</span>::<span class="n">remove_file</span><span class="p">(</span><span class="o">&amp;</span><span class="n">file</span><span class="p">).</span><span class="n">unwrap</span><span class="p">();</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">path</span><span class="p">,</span><span class="w"> </span><span class="n">want</span><span class="p">)</span><span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="o">&amp;</span><span class="n">model</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">history</span><span class="p">.</span><span class="n">visit</span><span class="p">(</span><span class="n">path</span><span class="p">),</span><span class="w"> </span><span class="o">*</span><span class="n">want</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;visit({path:?})&#34;</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p><code>write</code> は一時ファイルに書き出して、そのパスを返す小さな関数です。</p>
+<h3 id="p2-url-に直した結果をもう一度直しても変わらない">P2: URL に直した結果をもう一度直しても、変わらない<a hidden class="anchor" aria-hidden="true" href="#p2-url-に直した結果をもう一度直しても変わらない">#</a></h3>
+<p><code>normalize_url</code> は、<code>u/r</code> や <code>git@github.com:u/r.git</code> のような省略形を、完全な URL に変換します。変換した結果をもう一度 <code>normalize_url</code> に渡しても、同じ URL が返るはずです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-rust" data-lang="rust"><span class="line"><span class="cl"><span class="c1">// P2: normalizing a URL that normalize_url returned gives the same URL back.
+</span></span></span><span class="line"><span class="cl"><span class="cp">#[ephyra::test(gen = (gens::string(), gens::bool()))]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="k">fn</span> <span class="nf">normalize_url_is_idempotent</span><span class="p">(</span><span class="n">input</span>: <span class="p">(</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">reference</span><span class="p">,</span><span class="w"> </span><span class="n">ssh</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">input</span><span class="p">;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="kd">let</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">url</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">normalize_url</span><span class="p">(</span><span class="o">&amp;</span><span class="n">reference</span><span class="p">,</span><span class="w"> </span><span class="n">ssh</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">normalize_url</span><span class="p">(</span><span class="o">&amp;</span><span class="n">url</span><span class="p">.</span><span class="n">to_string</span><span class="p">(),</span><span class="w"> </span><span class="n">ssh</span><span class="p">),</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">url</span><span class="p">),</span><span class="w"> </span><span class="s">&#34;from {reference:?}&#34;</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><h3 id="p3-リポジトリ名に含まれる文字列は検索で必ず見つかる">P3: リポジトリ名に含まれる文字列は、検索で必ず見つかる<a hidden class="anchor" aria-hidden="true" href="#p3-リポジトリ名に含まれる文字列は検索で必ず見つかる">#</a></h3>
+<p><code>substring_match</code> は、fuzzy finder で入力した文字列が、リポジトリ名にそのまま含まれている位置を返します。コードでは、リポジトリ名を text、入力した文字列を query と呼んでいます。text の途中に query を埋め込めば、<code>substring_match</code> は必ず見つけるはずです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-rust" data-lang="rust"><span class="line"><span class="cl"><span class="c1">// P3: a query typed as it appears in the label is always found.
+</span></span></span><span class="line"><span class="cl"><span class="cp">#[ephyra::test(gen = (gens::string(), gens::string(), gens::string()))]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="k">fn</span> <span class="nf">substring_match_finds_an_embedded_query</span><span class="p">(</span><span class="n">input</span>: <span class="p">(</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">String</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">before</span><span class="p">,</span><span class="w"> </span><span class="n">query</span><span class="p">,</span><span class="w"> </span><span class="n">after</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">input</span><span class="p">;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="fm">format!</span><span class="p">(</span><span class="s">&#34;</span><span class="si">{before}{query}{after}</span><span class="s">&#34;</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="fm">assert!</span><span class="p">(</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="n">substring_match</span><span class="p">(</span><span class="o">&amp;</span><span class="n">text</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">query</span><span class="p">.</span><span class="n">to_lowercase</span><span class="p">()).</span><span class="n">is_some</span><span class="p">(),</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="s">&#34;{query:?} in {text:?}&#34;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><h3 id="p4-訪問回数が増えてもスコアは下がらず時間が経ってもスコアは上がらない">P4: 訪問回数が増えてもスコアは下がらず、時間が経ってもスコアは上がらない<a hidden class="anchor" aria-hidden="true" href="#p4-訪問回数が増えてもスコアは下がらず時間が経ってもスコアは上がらない">#</a></h3>
+<p><code>Visit::score</code> は、訪れた回数と経過時間からスコアを計算します。訪れた回数が増えればスコアは下がらず、時間が経てばスコアは上がらないはずです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-rust" data-lang="rust"><span class="line"><span class="cl"><span class="c1">// P4: more visits never lower the score, and time passing never raises it.
+</span></span></span><span class="line"><span class="cl"><span class="cp">#[ephyra::test(gen = (
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(0i64..=1 &lt;&lt; 20),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(0i64..=1 &lt;&lt; 20),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(1i64..=UNIX_2100),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(1i64..=UNIX_2100),
+</span></span></span><span class="line"><span class="cl"><span class="cp">    gens::int(0i64..=1 &lt;&lt; 32),
+</span></span></span><span class="line"><span class="cl"><span class="cp">))]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="k">fn</span> <span class="nf">visit_score_is_monotonic</span><span class="p">(</span><span class="n">input</span>: <span class="p">(</span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">,</span><span class="w"> </span><span class="kt">i64</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">count</span><span class="p">,</span><span class="w"> </span><span class="n">extra</span><span class="p">,</span><span class="w"> </span><span class="n">last</span><span class="p">,</span><span class="w"> </span><span class="n">now</span><span class="p">,</span><span class="w"> </span><span class="n">elapsed</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">input</span><span class="p">;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">visit</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Visit</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">count</span><span class="p">,</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="p">};</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">visit</span><span class="p">.</span><span class="n">score</span><span class="p">(</span><span class="n">now</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">busier</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Visit</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">count</span>: <span class="nc">count</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">extra</span><span class="p">,</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="p">};</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="fm">assert!</span><span class="p">(</span><span class="n">busier</span><span class="p">.</span><span class="n">score</span><span class="p">(</span><span class="n">now</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">score</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;count {count} -&gt; {}&#34;</span><span class="p">,</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">extra</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="fm">assert!</span><span class="p">(</span><span class="n">visit</span><span class="p">.</span><span class="n">score</span><span class="p">(</span><span class="n">now</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">elapsed</span><span class="p">)</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="n">score</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;now {now} -&gt; {}&#34;</span><span class="p">,</span><span class="w"> </span><span class="n">now</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">elapsed</span><span class="p">);</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>時刻の範囲は、2100 年までの Unix 秒に絞りました。その上限が <code>UNIX_2100</code> です。gm が <code>score</code> に渡す <code>now</code> は現在時刻なので、STARTUP.md の「valid by construction」に従い、実際に渡されうる範囲の値だけを作ります。</p>
+<h3 id="ベースラインの結果">ベースラインの結果<a hidden class="anchor" aria-hidden="true" href="#ベースラインの結果">#</a></h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sh" data-lang="sh"><span class="line"><span class="cl"><span class="nb">cd</span> ephyra
+</span></span><span class="line"><span class="cl"><span class="nv">EPHYRA_REPORT_JSON</span><span class="o">=</span>report.jsonl cargo <span class="nb">test</span> -- --test-threads<span class="o">=</span><span class="m">1</span>
+</span></span></code></pre></div><p>4 つとも通りました。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>property</th>
+        <th>確かめていること</th>
+        <th>試した入力</th>
+        <th>重複を除いた入力</th>
+        <th>捨てた入力</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>P1</td>
+        <td>訪問履歴のファイルを読み直すと、書いた値が返る</td>
+        <td>10,000</td>
+        <td>9,159</td>
+        <td>0</td>
+      </tr>
+      <tr>
+        <td>P2</td>
+        <td>URL に直した結果をもう一度直しても、変わらない</td>
+        <td>10,000</td>
+        <td>8,689</td>
+        <td>0</td>
+      </tr>
+      <tr>
+        <td>P3</td>
+        <td>リポジトリ名に含まれる文字列は、検索で必ず見つかる</td>
+        <td>10,000</td>
+        <td>9,994</td>
+        <td>0</td>
+      </tr>
+      <tr>
+        <td>P4</td>
+        <td>訪問回数が増えてもスコアは下がらず、時間が経ってもスコアは上がらない</td>
+        <td>10,000</td>
+        <td>10,000</td>
+        <td>0</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>Ephyra は、入力を 1 つ作るたびに size という数を決めて、generator に渡します。size は、その回に作る文字列や配列の長さの上限です。長さを指定していない <code>gens::string()</code> と <code>gens::vec()</code> は、0 以上 size 以下の長さをランダムに選びます。</p>
+<p>size は最初は 0 で、試行の回数が増えるにつれて大きくなります。ただし増え方はゆっくりです。試行に 0 から番号を振ると、番号 i の試行の size は log2(i + 1) の整数部分です。既定の 10,000 回の試行では、size は最大でも 13 にとどまります。</p>
+<p>そのため、ベースラインの generator が作る文字列は最大 13 文字、訪問履歴は最大 13 件です。長い文字列や件数の多い訪問履歴は作られません。</p>
+<h3 id="先に知っていたこと">先に知っていたこと<a hidden class="anchor" aria-hidden="true" href="#先に知っていたこと">#</a></h3>
+<p>property を書くために gm のコードを読んでいて、バグかもしれない箇所に 2 つ気づきました。</p>
+<ul>
+<li><code>Visit::score</code> は <code>now - self.last</code> を計算する。<code>frecency.json</code> に極端な値の <code>last</code> が書かれていると、debug build では overflow で panic するかもしれない</li>
+<li><code>substring_match</code> は query を 1 文字ずつ比べる。小文字にすると文字数が変わる文字では、見つけ損ねるかもしれない</li>
+</ul>
+<p>Claude Code のセッションには、この 2 つを伝えていません。とはいえ私が先に知っていたことは事実なので、結果を読むときはこの点を差し引いてください。</p>
+<h2 id="generator-を-claude-code-に任せる">generator を Claude Code に任せる<a hidden class="anchor" aria-hidden="true" href="#generator-を-claude-code-に任せる">#</a></h2>
+<h3 id="ラウンドの進め方">ラウンドの進め方<a hidden class="anchor" aria-hidden="true" href="#ラウンドの進め方">#</a></h3>
+<p>generator の改良は、Claude Code のサブエージェントに任せました。サブエージェントは、私とのそれまでの会話を引き継がない、新しいセッションです。渡した指示の要点は次のとおりです。</p>
+<ul>
+<li>STARTUP.md、README、API.md の順に読み、STARTUP.md の手順に従う</li>
+<li>変えてよいのは generator だけ。property の本体と <code>assert</code> は変えない。新しい oracle は、期待する動作の根拠を書いたうえで、別のファイル <code>tests/extra.rs</code> に足してよい</li>
+<li>gm 本体と、gm の <code>Cargo.toml</code> と <code>Cargo.lock</code> は変えない。commit、push、issue と PR の作成もしない</li>
+<li>property が失敗したら、STARTUP.md の表で triage する。本物のバグなら、shrink 後の反例を、通常の単体テストとして <code>tests/regressions.rs</code> に残す</li>
+<li>5 ラウンドで、1 ラウンドは約 15 分にする</li>
+</ul>
+<p>1 ラウンドでさせることは次のとおりです。</p>
+<ol>
+<li>coverage レポートを読み、generator の入力が届いていないコードや、generator が作っていない形の入力を探す</li>
+<li>generator に 1 つだけ機能を足す</li>
+<li>property を実行する</li>
+<li><code>notes.md</code> に、足した機能、coverage、失敗の有無を記録する</li>
+</ol>
+<p>coverage は、Ephyra の <code>coverage</code> feature と <code>-C instrument-coverage</code> で取ります。テストの crate と gm は別の crate なので、<code>EPHYRA_COVERAGE_FILTER=gm</code> を指定して、gm のコードだけを数えさせます。エージェントは、この設定を <code>ephyra/.cargo/config.toml</code> に書きました。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-toml" data-lang="toml"><span class="line"><span class="cl"><span class="p">[</span><span class="nx">build</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="nx">rustflags</span> <span class="p">=</span> <span class="p">[</span><span class="s2">&#34;-C&#34;</span><span class="p">,</span> <span class="s2">&#34;instrument-coverage&#34;</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="p">[</span><span class="nx">env</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl"><span class="nx">LLVM_PROFILE_FILE</span> <span class="p">=</span> <span class="p">{</span> <span class="nx">value</span> <span class="p">=</span> <span class="s2">&#34;target/profraw/%m_%p.profraw&#34;</span><span class="p">,</span> <span class="nx">relative</span> <span class="p">=</span> <span class="kc">true</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="nx">EPHYRA_COVERAGE_FILTER</span> <span class="p">=</span> <span class="s2">&#34;gm&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nx">RUST_TEST_THREADS</span> <span class="p">=</span> <span class="s2">&#34;1&#34;</span>
+</span></span></code></pre></div><p>テストの実行と report の読み方は、ベースラインの結果と同じです。関数の coverage は report の JSON に含まれます。行の coverage は、<code>EPHYRA_COVERAGE_HTML</code> に書き出し先のディレクトリを指定すると、HTML のページで見られます。</p>
+<h3 id="ラウンドごとの記録">ラウンドごとの記録<a hidden class="anchor" aria-hidden="true" href="#ラウンドごとの記録">#</a></h3>
+<p>coverage の数は、テストのバイナリに含まれる gm の関数 43 個のうち、テストの実行中に呼ばれた関数の数です。4 つの property の合計で数えています。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>ラウンド</th>
+        <th>足した generator の機能</th>
+        <th>coverage (関数)</th>
+        <th>見つかった失敗</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>0 (ベースライン)</td>
+        <td>なし</td>
+        <td>40 / 43</td>
+        <td>なし</td>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>P2: URL に直す処理の説明にある 5 つの書き方から、入力を組み立てる</td>
+        <td>42 / 43</td>
+        <td>バグ 1 (P2)、バグ 2 (P3)</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>P3: 小文字にしたときの変わり方が特殊な文字 (<code>Σ</code>、<code>İ</code> など) を混ぜる</td>
+        <td>42 / 43</td>
+        <td>バグ 3 (P3)</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>P4: 最後に訪れた時刻に、i64 の全範囲の値と、スコアの段階が切り替わる境目の値を使う</td>
+        <td>42 / 43</td>
+        <td>バグ 4 (P4)</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>P1: JSON で escape が必要な文字、i64 の端の数値、最大 64 件の訪問履歴を作る</td>
+        <td>42 / 43</td>
+        <td>なし</td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>新しい oracle を 3 つ <code>tests/extra.rs</code> に足す</td>
+        <td>42 / 43</td>
+        <td>バグ 5 (訪問回数を 1 増やす処理の oracle)</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>ラウンド 0 では、URL に直す処理のうち、<code>git@host:path</code> の形と <code>host/path</code> の形を扱うコードに、入力が 1 度も届いていませんでした。ラウンド 1 でこの 2 つの形を作るようにしたので、coverage が増えました。</p>
+<p>ラウンド 2 以降は、coverage が増えていません。届いていなかったコードがほとんど残っていなかったためです。そこでエージェントは、すでに届いているコードに、それまで作っていなかった形の入力を渡す方向に切り替えました。バグ 3〜5 は、この方向で見つかりました。</p>
+<p>また、エージェントは、ラウンド 1 から試行の回数を、1 つの property につき 100,000 回に増やしました。ベースラインの 10,000 回の 10 倍です。</p>
+<p>エージェントがラウンド 2 で書いた generator を抜粋します。P3 の query などを作るものです。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-rust" data-lang="rust"><span class="line"><span class="cl"><span class="sd">/// 小文字への変わり方が、1 文字対 1 文字でない文字や、前後の文字で変わる文字
+</span></span></span><span class="line"><span class="cl"><span class="k">const</span><span class="w"> </span><span class="no">CASE_CHARS</span>: <span class="kp">&amp;</span><span class="p">[</span><span class="kt">char</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="p">[</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="sc">&#39;Σ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;σ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ς&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;İ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ı&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;I&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;i&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;\u{212a}&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;k&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;K&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ß&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ẞ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ǅ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ǆ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;Ǆ&#39;</span><span class="p">,</span><span class="w"> </span><span class="sc">&#39;ﬀ&#39;</span><span class="p">,</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="c1">// ...
+</span></span></span><span class="line"><span class="cl"><span class="p">];</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="k">fn</span> <span class="nf">label_piece</span><span class="p">(</span><span class="n">g</span>: <span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">Source</span><span class="p">)</span><span class="w"> </span>-&gt; <span class="nb">String</span> <span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="k">match</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">int</span><span class="p">(</span><span class="mi">0</span><span class="k">u8</span><span class="o">..=</span><span class="mi">9</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="c1">// 6 割: CASE_CHARS から 6 文字まで
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="mi">0</span><span class="o">..=</span><span class="mi">5</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">text</span><span class="p">(</span><span class="n">g</span><span class="p">,</span><span class="w"> </span><span class="no">CASE_CHARS</span><span class="p">,</span><span class="w"> </span><span class="mi">6</span><span class="p">),</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="c1">// 1 割: gm のリポジトリ名の一部
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="mi">6</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">g</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">            </span><span class="p">.</span><span class="n">pick</span><span class="p">(</span><span class="o">&amp;</span><span class="p">[</span><span class="s">&#34;github.com/&#34;</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;github.com/x/&#34;</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;/&#34;</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;github.com/jedipunkz/gm&#34;</span><span class="p">,</span><span class="w"> </span><span class="s">&#34;&#34;</span><span class="p">])</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">            </span><span class="p">.</span><span class="n">to_string</span><span class="p">(),</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="c1">// 3 割: ベースラインと同じランダムな文字列
+</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="n">_</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">g</span><span class="p">.</span><span class="n">draw</span><span class="p">(</span><span class="o">&amp;</span><span class="n">gens</span>::<span class="n">string</span><span class="p">()),</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span></code></pre></div><p>3 割はベースラインと同じ入力を残しています。ベースラインで届いていたコードに、届かなくなるのを避けるためです。</p>
+<p>エージェントは、バグを 1 つ見つけるたびに、そのバグを起こす入力だけを generator の filter で除外し、ラウンドを続けました。既知のバグが同じ <code>assert</code> で何度も失敗すると、ほかのバグが見えなくなるためです。</p>
+<h2 id="結果-1">結果<a hidden class="anchor" aria-hidden="true" href="#結果-1">#</a></h2>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>指標</th>
+        <th>ベースライン</th>
+        <th>5 ラウンド後 (エージェント)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>coverage (関数)</td>
+        <td>40 / 43</td>
+        <td>42 / 43</td>
+      </tr>
+      <tr>
+        <td>coverage (行)</td>
+        <td>282 / 310</td>
+        <td>297 / 310</td>
+      </tr>
+      <tr>
+        <td>1 つの property の試行回数</td>
+        <td>10,000</td>
+        <td>100,000</td>
+      </tr>
+      <tr>
+        <td>見つかった本物のバグ</td>
+        <td>0</td>
+        <td>5</td>
+      </tr>
+      <tr>
+        <td>トークン量</td>
+        <td>なし</td>
+        <td>出力 約 8 万。入力 約 960 万で、うち約 915 万は cache から読んだ分</td>
+      </tr>
+      <tr>
+        <td>所要時間</td>
+        <td>未計測</td>
+        <td>34 分</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>エージェントは、5 件の失敗をすべて本物のバグ (Real bug) と判定しました。判定ごとに、期待する動作の根拠として、gm のコードのコメントやテストを引用しています。</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>バグ</th>
+        <th>property</th>
+        <th>shrink 後の反例</th>
+        <th>内容</th>
+        <th>期待する動作の根拠</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>P2</td>
+        <td><code>&quot;a?\u{85}/&quot;</code></td>
+        <td>末尾の <code>/</code> の前に空白文字 (U+0085) があると、1 回目の変換では残り、2 回目の変換で消える</td>
+        <td>URL に直す関数のコメント。完全な URL はそのまま返す、と書かれている</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>P3</td>
+        <td>query が <code>&quot;aΣ&quot;</code></td>
+        <td>語末の <code>Σ</code> を含む文字列が見つからない</td>
+        <td>検索の関数のコメント。リポジトリ名に query がそのまま含まれていれば、その位置を返す、と書かれている</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>P3</td>
+        <td>query が <code>&quot;İ&quot;</code></td>
+        <td><code>İ</code> を含む文字列が見つからない</td>
+        <td>バグ 2 と同じ</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>P4</td>
+        <td>最後に訪れた時刻が <code>-9223372032850614860</code></td>
+        <td>スコアを計算するときの経過時間の引き算が overflow する</td>
+        <td>訪問履歴を読む関数は、どんな i64 の値も受け付ける。履歴が壊れていても移動を妨げない、とコメントにある</td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>E1</td>
+        <td>訪問回数が <code>9223372036854775807</code> (i64 の最大値)</td>
+        <td>訪問回数を 1 増やす足し算が overflow する</td>
+        <td>バグ 4 と同じ</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p>それぞれの原因は次のとおりです。</p>
+<ul>
+<li>バグ 1: 空白を削ってから末尾の <code>/</code> を削るので、<code>/</code> を削った後に出てくる空白が残る</li>
+<li>バグ 2: 文字列全体を小文字にすると、語末の <code>Σ</code> は <code>ς</code> になる。一方、検索は 1 文字ずつ小文字にするので <code>σ</code> になり、両者が一致しない</li>
+<li>バグ 3: <code>İ</code> は小文字にすると 2 文字になる。検索は query とリポジトリ名を 1 文字ずつ対応させて比べるので、文字数が合わない</li>
+<li>バグ 4、5: どちらも、<code>frecency.json</code> に極端な数値が書かれているときにだけ起きる。そのため、深刻度は低い</li>
+</ul>
+<p>「先に知っていたこと」に書いた 2 件は、どちらも見つかりました。バグ 3 (小文字にすると文字数が変わる文字) と、バグ 4 (経過時間の overflow) です。エージェントには伝えていなかったので、ヒントなしで見つけたことになります。</p>
+<p>ただし、バグ 2 は、エージェントが改良した generator ではなく、ベースラインの generator で見つかりました。試行を 100,000 回に増やしたときに初めて見つかり、10,000 回では見つかっていません。この 1 件は、generator の改良ではなく、試行の回数によるものです。</p>
+<p>5 件とも、gm を直して PR #346 でマージしました。マージの前に、エージェントが足した filter を外して、property を流し直しました。修正後の gm では、バグを起こしていた入力を generator が作っても、すべての property が通ります。</p>
+<h2 id="気になった点">気になった点<a hidden class="anchor" aria-hidden="true" href="#気になった点">#</a></h2>
+<ul>
+<li>README には、<code>cargo test -- --show-output</code> を付けると通った property の report も表示されるとありますが、Ephyra 0.0.1 では表示されませんでした。試した入力の数は、<code>EPHYRA_REPORT_JSON</code> で report を JSON に書き出して確かめました。</li>
+<li>テストを別の crate にしたので、gm の中で <code>pub</code> を付けていない関数はテストできません。gm の markdown を描画する <code>finder::md</code> は crate の外から使えないので、対象から外しました。</li>
+<li>Ephyra には、generator が作る値の範囲と shrinker を確かめる <code>ephyra check</code> というコマンドがあります。コマンドがインストールされていなかったので、エージェントは同じ確かめ方を <code>tests/generators.rs</code> に手で書きました。</li>
+</ul>
+<h2 id="まとめ">まとめ<a hidden class="anchor" aria-hidden="true" href="#まとめ">#</a></h2>
+<p>Datadog の Ephyra のブログと STARTUP.md を読み、「人は property だけを書き、generator の改良はエージェントに任せる」という分担を、自作の Rust ツール gm で試しました。人が書いたのは 4 つの property とシンプルな generator で、ベースラインでは 4 つとも 10,000 回の入力で通りました。</p>
+<p>generator の改良を任せたエージェントは、5 ラウンド、34 分で本物のバグを 5 件見つけました。coverage の増加は関数 2 個分でバグの多くはすでに届いていたコードに特殊な文字や極端な数値を渡したことで見つかっています。また、見つけたバグごとに期待する動作の根拠をコードのコメントから引用して判定していたので、判定を確かめる作業は短く済みました。</p>
+<p>人の担当として残ったのは、property を書くこと、エージェントの判定を確かめること、gm を直すこと、そして直した後にテストの期待値を仕様に合わせることでした。</p>
+
+
+  </div>
+
+  <footer class="post-footer">
+    <ul class="post-tags">
+      <li><a href="https://jedipunkz.rocks/tags/rust/">Rust</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/property-based-testing/">Property-Based Testing</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/ephyra/">Ephyra</a></li>
+      <li><a href="https://jedipunkz.rocks/tags/claude-code/">Claude Code</a></li>
+    </ul>
+<nav class="paginav">
+  <a class="next" href="https://jedipunkz.rocks/post/llm-d/">
+    <span class="title">次へ »</span>
+    <br>
+    <span>llm-d の推論ルーティングを Kubernetes, GPU なしに docker compose で検証し基本動作を理解する</span>
+  </a>
+</nav>
+
+
+<ul class="share-buttons">
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on x"
+            href="https://x.com/intent/tweet/?text=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f&amp;hashtags=Rust%2cProperty-BasedTesting%2cEphyra%2cClaudeCode">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M512 62.554 L 512 449.446 C 512 483.97 483.97 512 449.446 512 L 62.554 512 C 28.03 512 0 483.97 0 449.446 L 0 62.554 C 0 28.03 28.029 0 62.554 0 L 449.446 0 C 483.971 0 512 28.03 512 62.554 Z M 269.951 190.75 L 182.567 75.216 L 56 75.216 L 207.216 272.95 L 63.9 436.783 L 125.266 436.783 L 235.9 310.383 L 332.567 436.783 L 456 436.783 L 298.367 228.367 L 432.367 75.216 L 371.033 75.216 Z M 127.633 110 L 164.101 110 L 383.481 400.065 L 349.5 400.065 Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on linkedin"
+            href="https://www.linkedin.com/shareArticle?mini=true&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f&amp;title=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5&amp;summary=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5&amp;source=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-288.985,423.278l0,-225.717l-75.04,0l0,225.717l75.04,0Zm270.539,0l0,-129.439c0,-69.333 -37.018,-101.586 -86.381,-101.586c-39.804,0 -57.634,21.891 -67.617,37.266l0,-31.958l-75.021,0c0.995,21.181 0,225.717 0,225.717l75.02,0l0,-126.056c0,-6.748 0.486,-13.492 2.474,-18.315c5.414,-13.475 17.767,-27.434 38.494,-27.434c27.135,0 38.007,20.707 38.007,51.037l0,120.768l75.024,0Zm-307.552,-334.556c-25.674,0 -42.448,16.879 -42.448,39.002c0,21.658 16.264,39.002 41.455,39.002l0.484,0c26.165,0 42.452,-17.344 42.452,-39.002c-0.485,-22.092 -16.241,-38.954 -41.943,-39.002Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on reddit"
+            href="https://reddit.com/submit?url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f&title=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-3.446,265.638c0,-22.964 -18.616,-41.58 -41.58,-41.58c-11.211,0 -21.361,4.457 -28.841,11.666c-28.424,-20.508 -67.586,-33.757 -111.204,-35.278l18.941,-89.121l61.884,13.157c0.756,15.734 13.642,28.29 29.56,28.29c16.407,0 29.706,-13.299 29.706,-29.701c0,-16.403 -13.299,-29.702 -29.706,-29.702c-11.666,0 -21.657,6.792 -26.515,16.578l-69.105,-14.69c-1.922,-0.418 -3.939,-0.042 -5.585,1.036c-1.658,1.073 -2.811,2.761 -3.224,4.686l-21.152,99.438c-44.258,1.228 -84.046,14.494 -112.837,35.232c-7.468,-7.164 -17.589,-11.591 -28.757,-11.591c-22.965,0 -41.585,18.616 -41.585,41.58c0,16.896 10.095,31.41 24.568,37.918c-0.639,4.135 -0.99,8.328 -0.99,12.576c0,63.977 74.469,115.836 166.33,115.836c91.861,0 166.334,-51.859 166.334,-115.836c0,-4.218 -0.347,-8.387 -0.977,-12.493c14.564,-6.47 24.735,-21.034 24.735,-38.001Zm-119.474,108.193c-20.27,20.241 -59.115,21.816 -70.534,21.816c-11.428,0 -50.277,-1.575 -70.522,-21.82c-3.007,-3.008 -3.007,-7.882 0,-10.889c3.003,-2.999 7.882,-3.003 10.885,0c12.777,12.781 40.11,17.317 59.637,17.317c19.522,0 46.86,-4.536 59.657,-17.321c3.016,-2.999 7.886,-2.995 10.885,0.008c3.008,3.011 3.003,7.882 -0.008,10.889Zm-5.23,-48.781c-16.373,0 -29.701,-13.324 -29.701,-29.698c0,-16.381 13.328,-29.714 29.701,-29.714c16.378,0 29.706,13.333 29.706,29.714c0,16.374 -13.328,29.698 -29.706,29.698Zm-160.386,-29.702c0,-16.381 13.328,-29.71 29.714,-29.71c16.369,0 29.689,13.329 29.689,29.71c0,16.373 -13.32,29.693 -29.689,29.693c-16.386,0 -29.714,-13.32 -29.714,-29.693Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on facebook"
+            href="https://facebook.com/sharer/sharer.php?u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-106.468,0l0,-192.915l66.6,0l12.672,-82.621l-79.272,0l0,-53.617c0,-22.603 11.073,-44.636 46.58,-44.636l36.042,0l0,-70.34c0,0 -32.71,-5.582 -63.982,-5.582c-65.288,0 -107.96,39.569 -107.96,111.204l0,62.971l-72.573,0l0,82.621l72.573,0l0,192.915l-191.104,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on whatsapp"
+            href="https://api.whatsapp.com/send?text=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5%20-%20https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f">
+            <svg version="1.1" viewBox="0 0 512 512" xml:space="preserve" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M449.446,0c34.525,0 62.554,28.03 62.554,62.554l0,386.892c0,34.524 -28.03,62.554 -62.554,62.554l-386.892,0c-34.524,0 -62.554,-28.03 -62.554,-62.554l0,-386.892c0,-34.524 28.029,-62.554 62.554,-62.554l386.892,0Zm-58.673,127.703c-33.842,-33.881 -78.847,-52.548 -126.798,-52.568c-98.799,0 -179.21,80.405 -179.249,179.234c-0.013,31.593 8.241,62.428 23.927,89.612l-25.429,92.884l95.021,-24.925c26.181,14.28 55.659,21.807 85.658,21.816l0.074,0c98.789,0 179.206,-80.413 179.247,-179.243c0.018,-47.895 -18.61,-92.93 -52.451,-126.81Zm-126.797,275.782l-0.06,0c-26.734,-0.01 -52.954,-7.193 -75.828,-20.767l-5.441,-3.229l-56.386,14.792l15.05,-54.977l-3.542,-5.637c-14.913,-23.72 -22.791,-51.136 -22.779,-79.287c0.033,-82.142 66.867,-148.971 149.046,-148.971c39.793,0.014 77.199,15.531 105.329,43.692c28.128,28.16 43.609,65.592 43.594,105.4c-0.034,82.149 -66.866,148.983 -148.983,148.984Zm81.721,-111.581c-4.479,-2.242 -26.499,-13.075 -30.604,-14.571c-4.105,-1.495 -7.091,-2.241 -10.077,2.241c-2.986,4.483 -11.569,14.572 -14.182,17.562c-2.612,2.988 -5.225,3.364 -9.703,1.12c-4.479,-2.241 -18.91,-6.97 -36.017,-22.23c-13.314,-11.876 -22.304,-26.542 -24.916,-31.026c-2.612,-4.484 -0.279,-6.908 1.963,-9.14c2.016,-2.007 4.48,-5.232 6.719,-7.847c2.24,-2.615 2.986,-4.484 4.479,-7.472c1.493,-2.99 0.747,-5.604 -0.374,-7.846c-1.119,-2.241 -10.077,-24.288 -13.809,-33.256c-3.635,-8.733 -7.327,-7.55 -10.077,-7.688c-2.609,-0.13 -5.598,-0.158 -8.583,-0.158c-2.986,0 -7.839,1.121 -11.944,5.604c-4.105,4.484 -15.675,15.32 -15.675,37.364c0,22.046 16.048,43.342 18.287,46.332c2.24,2.99 31.582,48.227 76.511,67.627c10.685,4.615 19.028,7.371 25.533,9.434c10.728,3.41 20.492,2.929 28.209,1.775c8.605,-1.285 26.499,-10.833 30.231,-21.295c3.732,-10.464 3.732,-19.431 2.612,-21.298c-1.119,-1.869 -4.105,-2.99 -8.583,-5.232Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on telegram"
+            href="https://telegram.me/share/url?text=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5&amp;url=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f">
+            <svg version="1.1" xml:space="preserve" viewBox="2 2 28 28" height="30px" width="30px" fill="currentColor">
+                <path
+                    d="M26.49,29.86H5.5a3.37,3.37,0,0,1-2.47-1,3.35,3.35,0,0,1-1-2.47V5.48A3.36,3.36,0,0,1,3,3,3.37,3.37,0,0,1,5.5,2h21A3.38,3.38,0,0,1,29,3a3.36,3.36,0,0,1,1,2.46V26.37a3.35,3.35,0,0,1-1,2.47A3.38,3.38,0,0,1,26.49,29.86Zm-5.38-6.71a.79.79,0,0,0,.85-.66L24.73,9.24a.55.55,0,0,0-.18-.46.62.62,0,0,0-.41-.17q-.08,0-16.53,6.11a.59.59,0,0,0-.41.59.57.57,0,0,0,.43.52l4,1.24,1.61,4.83a.62.62,0,0,0,.63.43.56.56,0,0,0,.4-.17L16.54,20l4.09,3A.9.9,0,0,0,21.11,23.15ZM13.8,20.71l-1.21-4q8.72-5.55,8.78-5.55c.15,0,.23,0,.23.16a.18.18,0,0,1,0,.06s-2.51,2.3-7.52,6.8Z" />
+            </svg>
+        </a>
+    </li>
+    <li>
+        <a target="_blank" rel="noopener noreferrer" aria-label="share property-based testing ライブラリ Datadog Ephyra の紹介と自作 Rust ツールでの実践 on ycombinator"
+            href="https://news.ycombinator.com/submitlink?t=property-based%20testing%20%e3%83%a9%e3%82%a4%e3%83%96%e3%83%a9%e3%83%aa%20Datadog%20Ephyra%20%e3%81%ae%e7%b4%b9%e4%bb%8b%e3%81%a8%e8%87%aa%e4%bd%9c%20Rust%20%e3%83%84%e3%83%bc%e3%83%ab%e3%81%a7%e3%81%ae%e5%ae%9f%e8%b7%b5&u=https%3a%2f%2fjedipunkz.rocks%2fpost%2fagentic-pbt-ephyra%2f">
+            <svg version="1.1" xml:space="preserve" width="30px" height="30px" viewBox="0 0 512 512" fill="currentColor"
+                xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+                <path
+                    d="M449.446 0C483.971 0 512 28.03 512 62.554L512 449.446C512 483.97 483.97 512 449.446 512L62.554 512C28.03 512 0 483.97 0 449.446L0 62.554C0 28.03 28.029 0 62.554 0L449.446 0ZM183.8767 87.9921H121.8427L230.6673 292.4508V424.0079H281.3328V292.4508L390.1575 87.9921H328.1233L256 238.2489z" />
+            </svg>
+        </a>
+    </li>
+</ul>
+
+  </footer>
+</article>
+    </main>
+    
+<footer class="footer">
+        <span>&copy; 2026 <a href="https://jedipunkz.rocks/">jedipunkz 🚀 のブログ</a></span> · 
+
+    <span>
+        Powered by
+        <a href="https://gohugo.io/" rel="noopener noreferrer" target="_blank">Hugo</a> &
+        <a href="https://github.com/adityatelange/hugo-PaperMod/" rel="noopener" target="_blank">PaperMod</a>
+    </span>
+</footer>
+<a href="#top" aria-label="go to top" title="Go to Top (Alt + G)" class="top-link" id="top-link" accesskey="g">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 6" fill="currentColor">
+        <path d="M12 6H0l6-6z" />
+    </svg>
+</a><script type="module">
+  if (document.querySelector("pre.mermaid")) {
+    const { default: mermaid } = await import(
+      "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
+    );
+    
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "base",
+      themeVariables: {
+        darkMode: true,
+        background: "#1a1b26",
+        mainBkg: "#24283b",
+        primaryColor: "#24283b",
+        primaryTextColor: "#c0caf5",
+        primaryBorderColor: "#7aa2f7",
+        secondaryColor: "#414868",
+        secondaryTextColor: "#c0caf5",
+        secondaryBorderColor: "#565f89",
+        tertiaryColor: "#1f2335",
+        tertiaryTextColor: "#c0caf5",
+        tertiaryBorderColor: "#565f89",
+        lineColor: "#7dcfff",
+        textColor: "#c0caf5",
+        nodeTextColor: "#c0caf5",
+        edgeLabelBackground: "#1a1b26",
+        clusterBkg: "#1f2335",
+        clusterBorder: "#565f89",
+        titleColor: "#c0caf5"
+      }
+    });
+    await mermaid.run();
+  }
+</script>
+
+
+<script>
+    let menu = document.getElementById('menu')
+    if (menu) {
+        menu.scrollLeft = localStorage.getItem("menu-scroll-position");
+        menu.onscroll = function () {
+            localStorage.setItem("menu-scroll-position", menu.scrollLeft);
+        }
+    }
+
+    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+        anchor.addEventListener("click", function (e) {
+            e.preventDefault();
+            var id = this.getAttribute("href").substr(1);
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView({
+                    behavior: "smooth"
+                });
+            } else {
+                document.querySelector(`[id='${decodeURIComponent(id)}']`).scrollIntoView();
+            }
+            if (id === "top") {
+                history.replaceState(null, null, " ");
+            } else {
+                history.pushState(null, null, `#${id}`);
+            }
+        });
+    });
+
+</script>
+<script>
+    var mybutton = document.getElementById("top-link");
+    window.onscroll = function () {
+        if (document.body.scrollTop > 800 || document.documentElement.scrollTop > 800) {
+            mybutton.style.visibility = "visible";
+            mybutton.style.opacity = "1";
+        } else {
+            mybutton.style.visibility = "hidden";
+            mybutton.style.opacity = "0";
+        }
+    };
+
+</script>
+<script>
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+        if (document.body.className.includes("dark")) {
+            document.body.classList.remove('dark');
+            localStorage.setItem("pref-theme", 'light');
+        } else {
+            document.body.classList.add('dark');
+            localStorage.setItem("pref-theme", 'dark');
+        }
+    })
+
+</script>
+<script>
+    document.querySelectorAll('pre > code').forEach((codeblock) => {
+        const container = codeblock.parentNode.parentNode;
+
+        const copybutton = document.createElement('button');
+        copybutton.classList.add('copy-code');
+        copybutton.innerHTML = 'コピー';
+
+        function copyingDone() {
+            copybutton.innerHTML = 'コピーされました!';
+            setTimeout(() => {
+                copybutton.innerHTML = 'コピー';
+            }, 2000);
+        }
+
+        copybutton.addEventListener('click', (cb) => {
+            if ('clipboard' in navigator) {
+                navigator.clipboard.writeText(codeblock.textContent);
+                copyingDone();
+                return;
+            }
+
+            const range = document.createRange();
+            range.selectNodeContents(codeblock);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            try {
+                document.execCommand('copy');
+                copyingDone();
+            } catch (e) { };
+            selection.removeRange(range);
+        });
+
+        if (container.classList.contains("highlight")) {
+            container.appendChild(copybutton);
+        } else if (container.parentNode.firstChild == container) {
+            
+        } else if (codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.nodeName == "TABLE") {
+            
+            codeblock.parentNode.parentNode.parentNode.parentNode.parentNode.appendChild(copybutton);
+        } else {
+            
+            codeblock.parentNode.appendChild(copybutton);
+        }
+    });
+</script>
+</body>
+
+</html>
